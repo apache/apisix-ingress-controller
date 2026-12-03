@@ -31,6 +31,7 @@ import (
 
 	adctypes "github.com/apache/apisix-ingress-controller/api/adc"
 	apiv2 "github.com/apache/apisix-ingress-controller/api/v2"
+	"github.com/apache/apisix-ingress-controller/internal/adc/translator/annotations"
 	"github.com/apache/apisix-ingress-controller/internal/controller/label"
 	"github.com/apache/apisix-ingress-controller/internal/id"
 	"github.com/apache/apisix-ingress-controller/internal/provider"
@@ -82,6 +83,10 @@ func (t *Translator) TranslateIngress(
 	result := &TranslateResult{}
 
 	labels := label.GenLabel(obj)
+
+	if err := annotations.ValidateValues(obj.Annotations); err != nil {
+		return nil, err
+	}
 
 	config := t.TranslateIngressAnnotations(obj.Annotations)
 

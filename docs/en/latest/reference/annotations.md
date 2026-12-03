@@ -8,6 +8,8 @@ Annotations are key-value pairs that allow controllers to configure functionalit
 
 This document describes all available annotations and their uses.
 
+Values of `k8s.apisix.apache.org/` annotations must not hold a `$secret://` or `$env://` reference. The admission webhook rejects such an Ingress and the controller does not translate it. To pass secret values to a plugin, define the plugin in an `ApisixPluginConfig` and attach it with `k8s.apisix.apache.org/plugin-config-name`.
+
 ## Ingress Annotations
 
 | Annotation                                             |
