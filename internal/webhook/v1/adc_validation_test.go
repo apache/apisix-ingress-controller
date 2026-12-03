@@ -26,7 +26,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 
+	adctypes "github.com/apache/apisix-ingress-controller/api/adc"
 	apisixv1alpha1 "github.com/apache/apisix-ingress-controller/api/v1alpha1"
+	adctranslator "github.com/apache/apisix-ingress-controller/internal/adc/translator"
 	"github.com/apache/apisix-ingress-controller/internal/controller/config"
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
 )
@@ -88,4 +90,37 @@ func requireValidateRequest(t *testing.T, r *http.Request) {
 	t.Helper()
 	require.Equal(t, http.MethodPut, r.Method)
 	require.Equal(t, "/validate", r.URL.Path)
+}
+
+func TestStripSkippedValidationPlugins(t *testing.T) {
+	plugins := func() adctypes.Plugins {
+		return adctypes.Plugins{
+			"serverless-pre-function":  map[string]any{"functions": []any{"return function() end"}},
+			"serverless-post-function": map[string]any{"functions": []any{"return function() end"}},
+			"real-ip":                  map[string]any{"source": "http_x_forwarded_for"},
+		}
+	}
+	result := &adctranslator.TranslateResult{
+		GlobalRules:    adctypes.GlobalRule(plugins()),
+		PluginMetadata: adctypes.PluginMetadata(plugins()),
+		Consumers:      []*adctypes.Consumer{{Plugins: plugins()}, nil},
+		Services: []*adctypes.Service{
+			{
+				Plugins:      plugins(),
+				Routes:       []*adctypes.Route{{Plugins: plugins()}, nil},
+				StreamRoutes: []*adctypes.StreamRoute{{Plugins: plugins()}, nil},
+			},
+			nil,
+		},
+	}
+
+	stripSkippedValidationPlugins(result)
+
+	want := map[string]any{"real-ip": map[string]any{"source": "http_x_forwarded_for"}}
+	require.Equal(t, want, map[string]any(result.GlobalRules))
+	require.Equal(t, want, map[string]any(result.PluginMetadata))
+	require.Equal(t, want, map[string]any(result.Consumers[0].Plugins))
+	require.Equal(t, want, map[string]any(result.Services[0].Plugins))
+	require.Equal(t, want, map[string]any(result.Services[0].Routes[0].Plugins))
+	require.Equal(t, want, map[string]any(result.Services[0].StreamRoutes[0].Plugins))
 }

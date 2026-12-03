@@ -215,7 +215,47 @@ func (v *adcAdmissionValidator) buildIngressClassConfigs(ctx context.Context, ob
 	return v.buildConfigs(tctx)
 }
 
+// skippedValidationPlugins run their configured code while APISIX checks
+// their schema, so admission never sends them to the gateway.
+var skippedValidationPlugins = []string{
+	"serverless-pre-function",
+	"serverless-post-function",
+}
+
+func dropSkippedValidationPlugins(plugins map[string]any) {
+	for _, name := range skippedValidationPlugins {
+		delete(plugins, name)
+	}
+}
+
+func stripSkippedValidationPlugins(result *adctranslator.TranslateResult) {
+	dropSkippedValidationPlugins(result.GlobalRules)
+	dropSkippedValidationPlugins(result.PluginMetadata)
+	for _, consumer := range result.Consumers {
+		if consumer != nil {
+			dropSkippedValidationPlugins(consumer.Plugins)
+		}
+	}
+	for _, service := range result.Services {
+		if service == nil {
+			continue
+		}
+		dropSkippedValidationPlugins(service.Plugins)
+		for _, route := range service.Routes {
+			if route != nil {
+				dropSkippedValidationPlugins(route.Plugins)
+			}
+		}
+		for _, route := range service.StreamRoutes {
+			if route != nil {
+				dropSkippedValidationPlugins(route.Plugins)
+			}
+		}
+	}
+}
+
 func (v *adcAdmissionValidator) newTask(obj client.Object, configs map[internaltypes.NamespacedNameKind]adctypes.Config, resourceTypes []string, result *adctranslator.TranslateResult) *adcclient.Task {
+	stripSkippedValidationPlugins(result)
 	return &adcclient.Task{
 		Name:          utils.NamespacedNameKind(obj).String(),
 		Labels:        label.GenLabel(obj),
