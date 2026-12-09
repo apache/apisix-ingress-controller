@@ -214,7 +214,7 @@ conformance-images: ## Print the images the conformance run deploys.
 	@echo $(CONFORMANCE_DATAPLANE_IMAGE)
 
 .PHONY: benchmark-test
-benchmark-test:
+benchmark-test: adc
 	go test -v ./test/benchmark -test.timeout=$(TEST_TIMEOUT) -v -ginkgo.v
 
 .PHONY: lint
