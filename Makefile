@@ -413,7 +413,10 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
-ADC_BIN ?= $(LOCALBIN)/adc
+ifneq ($(ADC_VERSION),dev)
+ADC_BIN ?= $(LOCALBIN)/adc-$(ADC_VERSION)
+endif
+export ADC_BIN
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.4.2
@@ -448,12 +451,14 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 
 .PHONY: adc
 adc: $(ADC_BIN) ## Download adc locally if necessary.
-$(ADC_BIN):
 ifeq ($(ADC_VERSION),dev)
 	@echo "ADC_VERSION=dev, skip download"
 else
+$(ADC_BIN): | $(LOCALBIN)
+	tmp=$$(mktemp -d) && \
 	curl -sSfL https://github.com/api7/adc/releases/download/v${ADC_VERSION}/adc_${ADC_VERSION}_${GOOS}_${GOARCH}.tar.gz \
-		| tar -xz -C $(LOCALBIN)
+		| tar -xz -C $$tmp && \
+	mv $$tmp/adc $@ && rm -rf $$tmp
 endif
 
 gofmt: ## Apply go fmt
