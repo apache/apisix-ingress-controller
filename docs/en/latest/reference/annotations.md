@@ -8,6 +8,12 @@ Annotations are key-value pairs that allow controllers to configure functionalit
 
 This document describes all available annotations and their uses.
 
+Values of `k8s.apisix.apache.org/` annotations must not hold a `$secret://` or `$env://` reference. The admission webhook rejects such an Ingress. If one reaches the controller anyway, the controller ignores all of its annotations, keeps its TLS certificates, makes every route of the Ingress return HTTP 500, and records a `Warning` Event of reason `InvalidAnnotation` that names the annotation. To pass secret values to a plugin, define the plugin in an `ApisixPluginConfig` and attach it with `k8s.apisix.apache.org/plugin-config-name`.
+
+HTTPRoute and GRPCRoute filters other than `ExtensionRef` follow the same rule. The admission webhook returns a warning, the affected rule returns HTTP 500, and the route's `Accepted` condition carries the reason.
+
+When upgrading, check existing Ingresses and routes for such values before rolling out the new controller. The webhook only checks objects on create and update, so an existing object keeps its references and starts returning HTTP 500 once the new controller translates it.
+
 ## Ingress Annotations
 
 | Annotation                                             |

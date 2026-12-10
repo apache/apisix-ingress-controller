@@ -158,3 +158,23 @@ func TestIngressCustomValidator_AllowsEnableCsrfWithKey(t *testing.T) {
 	_, err = validator.ValidateCreate(context.Background(), csrfIngress(nil))
 	require.NoError(t, err)
 }
+
+func TestIngressCustomValidator_RejectsSecretRefAnnotations(t *testing.T) {
+	validator := buildIngressValidator(t)
+	anno := map[string]string{
+		"k8s.apisix.apache.org/enable-response-rewrite":     "true",
+		"k8s.apisix.apache.org/response-rewrite-set-header": "X-Key:$env://APISIX_ADMIN_KEY",
+	}
+
+	_, err := validator.ValidateCreate(context.Background(), csrfIngress(anno))
+	require.Error(t, err)
+
+	_, err = validator.ValidateUpdate(context.Background(), csrfIngress(nil), csrfIngress(anno))
+	require.Error(t, err)
+
+	_, err = validator.ValidateCreate(context.Background(), csrfIngress(map[string]string{
+		"k8s.apisix.apache.org/enable-response-rewrite":     "true",
+		"k8s.apisix.apache.org/response-rewrite-set-header": "X-Version:v1",
+	}))
+	require.NoError(t, err)
+}

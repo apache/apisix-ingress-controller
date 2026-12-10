@@ -126,7 +126,7 @@ func validateAnnotations(ingress *networkingv1.Ingress) error {
 		return fmt.Errorf("annotation %q is enabled but %q is missing or empty",
 			annotations.AnnotationsEnableCsrf, annotations.AnnotationsCsrfKey)
 	}
-	return nil
+	return annotations.ValidateValues(ingress.Annotations)
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type Ingress.

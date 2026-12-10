@@ -38,6 +38,7 @@ import (
 	"github.com/apache/apisix-ingress-controller/internal/provider"
 	sslutils "github.com/apache/apisix-ingress-controller/internal/ssl"
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 func (t *Translator) fillPluginsFromHTTPRouteFilters(
@@ -48,6 +49,11 @@ func (t *Translator) fillPluginsFromHTTPRouteFilters(
 	tctx *provider.TranslateContext,
 ) error {
 	for _, filter := range filters {
+		if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef {
+			if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+				return err
+			}
+		}
 		switch filter.Type {
 		case gatewayv1.HTTPRouteFilterRequestHeaderModifier:
 			t.fillPluginFromHTTPRequestHeaderFilter(plugins, filter.RequestHeaderModifier)
@@ -98,14 +104,15 @@ func (t *Translator) fillPluginFromExtensionRef(plugins adctypes.Plugins, namesp
 	return nil
 }
 
+// setExtensionRefErrorResponse leaves only the abort, so plugins from earlier
+// filters cannot change the 500.
 func setExtensionRefErrorResponse(service *adctypes.Service) {
-	if service.Plugins == nil {
-		service.Plugins = make(adctypes.Plugins)
-	}
-	service.Plugins["fault-injection"] = map[string]any{
-		"abort": map[string]any{
-			"http_status": 500,
-			"body":        "ExtensionRef filter could not be resolved",
+	service.Plugins = adctypes.Plugins{
+		"fault-injection": map[string]any{
+			"abort": map[string]any{
+				"http_status": 500,
+				"body":        "route filter could not be applied",
+			},
 		},
 	}
 }

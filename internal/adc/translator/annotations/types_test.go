@@ -72,3 +72,18 @@ func TestGetStringsAnnotation(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateValues(t *testing.T) {
+	assert.NoError(t, ValidateValues(nil))
+	assert.NoError(t, ValidateValues(map[string]string{
+		AnnotationsResponseRewriteHeaderSet: "X-Version:v1",
+		"example.com/other":                 "$env://HOME",
+	}))
+	assert.Error(t, ValidateValues(map[string]string{
+		AnnotationsEnableResponseRewrite:    "true",
+		AnnotationsResponseRewriteHeaderSet: "X-Key:$env://APISIX_ADMIN_KEY",
+	}))
+	assert.Error(t, ValidateValues(map[string]string{
+		AnnotationsCsrfKey: "$secret://vault/1/csrf",
+	}))
+}

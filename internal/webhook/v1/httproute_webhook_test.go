@@ -136,3 +136,39 @@ func TestHTTPRouteCustomValidator_NoWarningsWhenResourcesExist(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, warnings)
 }
+
+func TestHTTPRouteCustomValidator_WarnsForSecretRefFilter(t *testing.T) {
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: "default"}}
+	validator := buildHTTPRouteValidator(t, service)
+
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+		Spec: gatewayv1.HTTPRouteSpec{
+			CommonRouteSpec: gatewayv1.CommonRouteSpec{
+				ParentRefs: []gatewayv1.ParentReference{{
+					Name: gatewayv1.ObjectName("test-gateway"),
+				}},
+			},
+			Rules: []gatewayv1.HTTPRouteRule{{
+				BackendRefs: []gatewayv1.HTTPBackendRef{{
+					BackendRef: gatewayv1.BackendRef{
+						BackendObjectReference: gatewayv1.BackendObjectReference{
+							Name: gatewayv1.ObjectName("backend"),
+						},
+					},
+				}},
+				Filters: []gatewayv1.HTTPRouteFilter{{
+					Type: gatewayv1.HTTPRouteFilterResponseHeaderModifier,
+					ResponseHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+						Set: []gatewayv1.HTTPHeader{{Name: "X-Key", Value: "$env://APISIX_ADMIN_KEY"}},
+					},
+				}},
+			}},
+		},
+	}
+
+	warnings, err := validator.ValidateCreate(context.Background(), route)
+	require.NoError(t, err)
+	require.Len(t, warnings, 1)
+	assert.Equal(t, "ResponseHeaderModifier filter must not hold a $secret:// or $env:// reference; the rule will return HTTP 500", warnings[0])
+}

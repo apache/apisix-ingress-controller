@@ -32,6 +32,7 @@ import (
 	"github.com/apache/apisix-ingress-controller/internal/provider"
 	sslutils "github.com/apache/apisix-ingress-controller/internal/ssl"
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 func (t *Translator) fillPluginsFromGRPCRouteFilters(
@@ -41,6 +42,11 @@ func (t *Translator) fillPluginsFromGRPCRouteFilters(
 	tctx *provider.TranslateContext,
 ) error {
 	for _, filter := range filters {
+		if filter.Type != gatewayv1.GRPCRouteFilterExtensionRef {
+			if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+				return err
+			}
+		}
 		switch filter.Type {
 		case gatewayv1.GRPCRouteFilterRequestHeaderModifier:
 			t.fillPluginFromHTTPRequestHeaderFilter(plugins, filter.RequestHeaderModifier)

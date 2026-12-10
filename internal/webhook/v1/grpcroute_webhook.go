@@ -29,6 +29,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 	"github.com/apache/apisix-ingress-controller/internal/webhook/v1/reference"
 )
 
@@ -154,6 +155,14 @@ func (v *GRPCRouteCustomValidator) collectWarnings(ctx context.Context, route *g
 		}
 
 		processFilters(rule.Filters)
+		for _, filter := range rule.Filters {
+			if filter.Type == gatewayv1.GRPCRouteFilterExtensionRef {
+				continue
+			}
+			if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+				warnings = append(warnings, err.Error()+"; the rule will return HTTP 500")
+			}
+		}
 	}
 
 	return warnings
