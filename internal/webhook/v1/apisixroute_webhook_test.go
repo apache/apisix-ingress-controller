@@ -17,12 +17,14 @@ package v1
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -275,4 +277,76 @@ func TestApisixRouteValidator_FailsOpenWhenADCUnavailable(t *testing.T) {
 	warnings, err := validator.ValidateCreate(context.Background(), route)
 	require.NoError(t, err)
 	require.Empty(t, warnings)
+}
+
+func TestApisixRouteValidator_SkipsValidationCodeInADCValidation(t *testing.T) {
+	var body []byte
+	serverURL := withMockADCServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requireValidateRequest(t, r)
+		var err error
+		body, err = io.ReadAll(r.Body)
+		require.NoError(t, err)
+		w.WriteHeader(http.StatusOK)
+	})
+
+	route := &apisixv2.ApisixRoute{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo",
+			Namespace: "default",
+		},
+		Spec: apisixv2.ApisixRouteSpec{
+			IngressClassName: "apisix",
+			HTTP: []apisixv2.ApisixRouteHTTP{{
+				Name: "rule",
+				Match: apisixv2.ApisixRouteHTTPMatch{
+					Paths:      []string{"/*"},
+					FilterFunc: "function(vars) return true end",
+				},
+				Backends: []apisixv2.ApisixRouteHTTPBackend{{
+					ServiceName:        "backend",
+					ServicePort:        intstr.FromInt(80),
+					ResolveGranularity: apisixv2.ResolveGranularityService,
+				}},
+				Plugins: []apisixv2.ApisixRoutePlugin{
+					{
+						Name:   "serverless-pre-function",
+						Enable: true,
+						Config: apiextensionsv1.JSON{Raw: []byte(`{"phase":"rewrite","functions":["return function() end"]}`)},
+					},
+					{
+						Name:   "serverless-post-function",
+						Enable: true,
+						Config: apiextensionsv1.JSON{Raw: []byte(`{"phase":"log","functions":["return function() end"]}`)},
+					},
+					{
+						Name:   "real-ip",
+						Enable: true,
+						Config: apiextensionsv1.JSON{Raw: []byte(`{"source":"http_x_forwarded_for"}`)},
+					},
+				},
+			}},
+		},
+	}
+
+	objects := append(managedIngressClassWithGatewayProxy(serverURL),
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: "default"},
+			Spec: corev1.ServiceSpec{
+				ClusterIP: "10.0.0.1",
+				Ports: []corev1.ServicePort{{
+					Port: 80,
+				}},
+			},
+		},
+	)
+
+	validator := buildApisixRouteValidator(t, objects...)
+
+	_, err := validator.ValidateCreate(context.Background(), route)
+	require.NoError(t, err)
+	require.NotEmpty(t, body)
+	require.Contains(t, string(body), "real-ip")
+	require.NotContains(t, string(body), "serverless-pre-function")
+	require.NotContains(t, string(body), "serverless-post-function")
+	require.NotContains(t, string(body), "filter_func")
 }
