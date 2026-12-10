@@ -18,8 +18,15 @@
 package translator
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
@@ -33,6 +40,7 @@ import (
 
 	"github.com/apache/apisix-ingress-controller/internal/adc/translator/annotations"
 	"github.com/apache/apisix-ingress-controller/internal/provider"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 func secretRefTestIngress(anno map[string]string) *networkingv1.Ingress {
@@ -70,7 +78,30 @@ func secretRefTestTranslateContext() *provider.TranslateContext {
 	}
 }
 
-func TestTranslateIngressRejectsSecretRefAnnotations(t *testing.T) {
+func secretRefTestTLSSecret(t *testing.T, host string) *corev1.Secret {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		DNSNames:     []string{host},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "test-tls"},
+		Data: map[string][]byte{
+			corev1.TLSCertKey:       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+			corev1.TLSPrivateKeyKey: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
+		},
+	}
+}
+
+func TestTranslateIngressSecretRefAnnotationsReturn500(t *testing.T) {
 	cases := map[string]map[string]string{
 		"response-rewrite set-header": {
 			annotations.AnnotationsEnableResponseRewrite:    "true",
@@ -89,10 +120,31 @@ func TestTranslateIngressRejectsSecretRefAnnotations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			result, err := NewTranslator(logr.Discard(), "").
 				TranslateIngress(secretRefTestTranslateContext(), secretRefTestIngress(anno))
-			require.Error(t, err)
-			assert.Nil(t, result)
+			require.NoError(t, err)
+			require.Len(t, result.Services, 1)
+			assert.Contains(t, result.Services[0].Plugins, "fault-injection")
+			assert.Empty(t, result.Services[0].Routes[0].Plugins)
+			assert.False(t, utils.ObjectHasSecretRef(result))
 		})
 	}
+}
+
+func TestTranslateIngressSecretRefAnnotationKeepsTLS(t *testing.T) {
+	tctx := secretRefTestTranslateContext()
+	tctx.Secrets = map[types.NamespacedName]*corev1.Secret{
+		{Namespace: "default", Name: "test-tls"}: secretRefTestTLSSecret(t, "example.com"),
+	}
+	ingress := secretRefTestIngress(map[string]string{
+		annotations.AnnotationsEnableCsrf: "true",
+		annotations.AnnotationsCsrfKey:    "$secret://vault/1/csrf",
+	})
+	ingress.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{"example.com"}, SecretName: "test-tls"}}
+
+	result, err := NewTranslator(logr.Discard(), "").TranslateIngress(tctx, ingress)
+	require.NoError(t, err)
+	require.Len(t, result.SSL, 1)
+	require.Len(t, result.Services, 1)
+	assert.Contains(t, result.Services[0].Plugins, "fault-injection")
 }
 
 func TestTranslateIngressKeepsPlainAnnotations(t *testing.T) {

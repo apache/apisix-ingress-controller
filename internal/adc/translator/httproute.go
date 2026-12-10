@@ -49,8 +49,10 @@ func (t *Translator) fillPluginsFromHTTPRouteFilters(
 	tctx *provider.TranslateContext,
 ) error {
 	for _, filter := range filters {
-		if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef && utils.ObjectHasSecretRef(filter) {
-			return fmt.Errorf("%s filter must not hold a $secret:// or $env:// reference", filter.Type)
+		if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef {
+			if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+				return err
+			}
 		}
 		switch filter.Type {
 		case gatewayv1.HTTPRouteFilterRequestHeaderModifier:

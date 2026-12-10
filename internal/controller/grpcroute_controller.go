@@ -520,7 +520,13 @@ func (r *GRPCRouteReconciler) processGRPCRoute(tctx *provider.TranslateContext, 
 	var terror error
 	for _, rule := range grpcroute.Spec.Rules {
 		for _, filter := range rule.Filters {
-			if filter.Type != gatewayv1.GRPCRouteFilterExtensionRef || filter.ExtensionRef == nil {
+			if filter.Type != gatewayv1.GRPCRouteFilterExtensionRef {
+				if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+					terror = err
+				}
+				continue
+			}
+			if filter.ExtensionRef == nil {
 				continue
 			}
 			if err := loadPluginConfigExtensionRef(tctx, r.Client, tctx, grpcroute.GetNamespace(), filter.ExtensionRef); err != nil {

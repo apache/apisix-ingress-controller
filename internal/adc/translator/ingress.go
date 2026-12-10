@@ -84,11 +84,15 @@ func (t *Translator) TranslateIngress(
 
 	labels := label.GenLabel(obj)
 
-	if err := annotations.ValidateValues(obj.Annotations); err != nil {
-		return nil, err
+	// An annotation with a secret reference voids all annotations, and every
+	// route answers 500 instead of running without them.
+	var config *IngressConfig
+	refErr := annotations.ValidateValues(obj.Annotations)
+	if refErr != nil {
+		t.Log.Error(refErr, "ignoring Ingress annotations", "namespace", obj.Namespace, "name", obj.Name)
+	} else {
+		config = t.TranslateIngressAnnotations(obj.Annotations)
 	}
-
-	config := t.TranslateIngressAnnotations(obj.Annotations)
 
 	t.Log.V(1).Info("translating Ingress Annotations", "config", config)
 
@@ -116,6 +120,9 @@ func (t *Translator) TranslateIngress(
 				return nil, err
 			}
 			if svc != nil {
+				if refErr != nil {
+					setExtensionRefErrorResponse(svc)
+				}
 				result.Services = append(result.Services, svc)
 			}
 		}

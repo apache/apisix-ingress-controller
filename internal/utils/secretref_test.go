@@ -48,3 +48,9 @@ func TestObjectHasSecretRef(t *testing.T) {
 	assert.True(t, ObjectHasSecretRef([]header{{Name: "X-A", Value: "$env://APISIX_ADMIN_KEY"}}))
 	assert.True(t, ObjectHasSecretRef(map[string]any{"a": []string{"$secret://vault/1/key"}}))
 }
+
+func TestFilterSecretRefError(t *testing.T) {
+	assert.NoError(t, FilterSecretRefError("URLRewrite", map[string]string{"path": "/v1"}))
+	err := FilterSecretRefError("URLRewrite", map[string]string{"path": "$ENV://HOME"})
+	assert.EqualError(t, err, "URLRewrite filter must not hold a $secret:// or $env:// reference")
+}

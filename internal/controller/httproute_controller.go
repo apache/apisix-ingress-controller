@@ -605,7 +605,13 @@ func (r *HTTPRouteReconciler) processHTTPRoute(tctx *provider.TranslateContext, 
 	var terror error
 	for _, rule := range httpRoute.Spec.Rules {
 		for _, filter := range rule.Filters {
-			if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef || filter.ExtensionRef == nil {
+			if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef {
+				if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+					terror = err
+				}
+				continue
+			}
+			if filter.ExtensionRef == nil {
 				continue
 			}
 			if err := loadPluginConfigExtensionRef(tctx, r.Client, tctx, httpRoute.GetNamespace(), filter.ExtensionRef); err != nil {

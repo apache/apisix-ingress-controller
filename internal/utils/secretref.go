@@ -19,6 +19,7 @@ package utils
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -36,4 +37,13 @@ func ObjectHasSecretRef(v any) bool {
 		return true
 	}
 	return HasSecretRef(string(data))
+}
+
+// FilterSecretRefError returns an error when a route filter holds a secret
+// reference.
+func FilterSecretRefError(filterType string, filter any) error {
+	if !ObjectHasSecretRef(filter) {
+		return nil
+	}
+	return fmt.Errorf("%s filter must not hold a $secret:// or $env:// reference", filterType)
 }
