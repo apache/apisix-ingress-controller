@@ -260,3 +260,32 @@ func TestTranslateGRPCRouteRejectsSecretRefFilters(t *testing.T) {
 	assertNoSecretRef(t, result.Services[0].Plugins)
 	assertExtensionRefDiagnostic(t, logged.String(), "GRPCRoute")
 }
+
+func TestTranslateHTTPRouteSecretRefFilterDropsEarlierPlugins(t *testing.T) {
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: "route", Namespace: extensionRefTestNamespace},
+		Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{{
+			Filters: []gatewayv1.HTTPRouteFilter{
+				{
+					Type: gatewayv1.HTTPRouteFilterResponseHeaderModifier,
+					ResponseHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+						Set: []gatewayv1.HTTPHeader{{Name: "X-Version", Value: "v1"}},
+					},
+				},
+				{
+					Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+					RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+						Set: []gatewayv1.HTTPHeader{{Name: "X-Key", Value: "$env://APISIX_ADMIN_KEY"}},
+					},
+				},
+			},
+			BackendRefs: []gatewayv1.HTTPBackendRef{{BackendRef: extensionRefTestBackendRef()}},
+		}}},
+	}
+
+	result, err := NewTranslator(logr.Discard(), "").TranslateHTTPRoute(newExtensionRefTranslateContext(), route)
+	require.NoError(t, err)
+	require.Len(t, result.Services, 1)
+	require.Len(t, result.Services[0].Plugins, 1)
+	assertExtensionRefResponse(t, result.Services[0].Plugins)
+}

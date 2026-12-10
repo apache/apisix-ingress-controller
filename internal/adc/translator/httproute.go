@@ -104,14 +104,15 @@ func (t *Translator) fillPluginFromExtensionRef(plugins adctypes.Plugins, namesp
 	return nil
 }
 
+// setExtensionRefErrorResponse leaves only the abort, so plugins from earlier
+// filters cannot change the 500.
 func setExtensionRefErrorResponse(service *adctypes.Service) {
-	if service.Plugins == nil {
-		service.Plugins = make(adctypes.Plugins)
-	}
-	service.Plugins["fault-injection"] = map[string]any{
-		"abort": map[string]any{
-			"http_status": 500,
-			"body":        "route filter could not be applied",
+	service.Plugins = adctypes.Plugins{
+		"fault-injection": map[string]any{
+			"abort": map[string]any{
+				"http_status": 500,
+				"body":        "route filter could not be applied",
+			},
 		},
 	}
 }

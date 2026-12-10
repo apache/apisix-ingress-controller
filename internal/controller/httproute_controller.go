@@ -232,6 +232,12 @@ func (r *HTTPRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		}
 	}
 
+	// Checked apart from processHTTPRoute so a backend error cannot hide it.
+	if err := httpRouteFilterSecretRefError(hr); err != nil {
+		acceptStatus.status = false
+		acceptStatus.msg = err.Error()
+	}
+
 	if err := r.processHTTPRoutePolicies(tctx, hr); err != nil {
 		acceptStatus.status = false
 		acceptStatus.msg = err.Error()
@@ -605,13 +611,7 @@ func (r *HTTPRouteReconciler) processHTTPRoute(tctx *provider.TranslateContext, 
 	var terror error
 	for _, rule := range httpRoute.Spec.Rules {
 		for _, filter := range rule.Filters {
-			if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef {
-				if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
-					terror = err
-				}
-				continue
-			}
-			if filter.ExtensionRef == nil {
+			if filter.Type != gatewayv1.HTTPRouteFilterExtensionRef || filter.ExtensionRef == nil {
 				continue
 			}
 			if err := loadPluginConfigExtensionRef(tctx, r.Client, tctx, httpRoute.GetNamespace(), filter.ExtensionRef); err != nil {
@@ -763,4 +763,19 @@ func (r *HTTPRouteReconciler) listHTTPRoutesForSecret(ctx context.Context, obj c
 		})...)
 	}
 	return pkgutils.DedupComparable(requests)
+}
+
+// httpRouteFilterSecretRefError reports a non-ExtensionRef filter holding a secret reference.
+func httpRouteFilterSecretRefError(route *gatewayv1.HTTPRoute) error {
+	for _, rule := range route.Spec.Rules {
+		for _, filter := range rule.Filters {
+			if filter.Type == gatewayv1.HTTPRouteFilterExtensionRef {
+				continue
+			}
+			if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

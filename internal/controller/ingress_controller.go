@@ -199,8 +199,14 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		return ctrl.Result{}, err
 	}
 
-	// process plugin config annotation
-	if err := r.processPluginConfig(tctx, ingress); err != nil {
+	// Ingress has no status condition, so an Event names the bad annotation.
+	refErr := annotations.ValidateValues(ingress.Annotations)
+	if refErr != nil && r.EventRecorder != nil {
+		r.Event(ingress, corev1.EventTypeWarning, "InvalidAnnotation", refErr.Error()+"; every route of this Ingress returns HTTP 500")
+	}
+
+	// process plugin config annotation, which the translator ignores when refErr is set
+	if err := r.processPluginConfig(tctx, ingress); err != nil && refErr == nil {
 		r.Log.Error(err, "failed to process PluginConfig annotation", "ingress", ingress.Name)
 		// The referenced ApisixPluginConfig is gone, so the Ingress can no longer be
 		// translated. Retract what an earlier reconcile published: the store is what
@@ -226,11 +232,6 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	ProcessBackendTrafficPolicy(r.Client, r.Log, tctx)
-
-	// Ingress has no status condition, so an Event names the bad annotation.
-	if err := annotations.ValidateValues(ingress.Annotations); err != nil && r.EventRecorder != nil {
-		r.Event(ingress, corev1.EventTypeWarning, "InvalidAnnotation", err.Error()+"; every route of this Ingress returns HTTP 500")
-	}
 
 	// update the ingress resources
 	if err := r.Provider.Update(ctx, tctx, ingress); err != nil {

@@ -36,10 +36,10 @@ import (
 	"github.com/apache/apisix-ingress-controller/internal/adc/translator/annotations"
 	"github.com/apache/apisix-ingress-controller/internal/controller/indexer"
 	"github.com/apache/apisix-ingress-controller/internal/provider"
+	"github.com/apache/apisix-ingress-controller/internal/types"
 )
 
-func TestProcessHTTPRouteReportsSecretRefFilter(t *testing.T) {
-	r := &HTTPRouteReconciler{Client: fake.NewClientBuilder().Build()}
+func TestHTTPRouteFilterSecretRefError(t *testing.T) {
 	route := &gatewayv1.HTTPRoute{
 		ObjectMeta: metav1.ObjectMeta{Name: "route", Namespace: "default"},
 		Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{{
@@ -52,13 +52,12 @@ func TestProcessHTTPRouteReportsSecretRefFilter(t *testing.T) {
 		}}},
 	}
 
-	err := r.processHTTPRoute(provider.NewDefaultTranslateContext(context.Background()), route)
+	err := httpRouteFilterSecretRefError(route)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ResponseHeaderModifier filter must not hold")
 }
 
-func TestProcessGRPCRouteReportsSecretRefFilter(t *testing.T) {
-	r := &GRPCRouteReconciler{Client: fake.NewClientBuilder().Build()}
+func TestGRPCRouteFilterSecretRefError(t *testing.T) {
 	route := &gatewayv1.GRPCRoute{
 		ObjectMeta: metav1.ObjectMeta{Name: "route", Namespace: "default"},
 		Spec: gatewayv1.GRPCRouteSpec{Rules: []gatewayv1.GRPCRouteRule{{
@@ -71,9 +70,57 @@ func TestProcessGRPCRouteReportsSecretRefFilter(t *testing.T) {
 		}}},
 	}
 
-	err := r.processGRPCRoute(provider.NewDefaultTranslateContext(context.Background()), route)
+	err := grpcRouteFilterSecretRefError(route)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "RequestHeaderModifier filter must not hold")
+}
+
+// A secret reference filter must not replace a backend error from another rule.
+func TestProcessHTTPRouteKeepsBackendErrorWithSecretRefFilter(t *testing.T) {
+	r := &HTTPRouteReconciler{Client: fake.NewClientBuilder().Build()}
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: "route", Namespace: "default"},
+		Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{
+			{BackendRefs: []gatewayv1.HTTPBackendRef{{BackendRef: gatewayv1.BackendRef{
+				BackendObjectReference: gatewayv1.BackendObjectReference{Kind: ptrTo(gatewayv1.Kind("ConfigMap")), Name: "cm"},
+			}}}},
+			{Filters: []gatewayv1.HTTPRouteFilter{{
+				Type: gatewayv1.HTTPRouteFilterResponseHeaderModifier,
+				ResponseHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+					Set: []gatewayv1.HTTPHeader{{Name: "X-Key", Value: "$env://APISIX_ADMIN_KEY"}},
+				},
+			}}},
+		}},
+	}
+
+	err := r.processHTTPRoute(provider.NewDefaultTranslateContext(context.Background()), route)
+	require.Error(t, err)
+	assert.True(t, types.IsSomeReasonError(err, gatewayv1.RouteReasonInvalidKind))
+	require.Error(t, httpRouteFilterSecretRefError(route))
+}
+
+// A secret reference filter must not replace a backend error from another rule.
+func TestProcessGRPCRouteKeepsBackendErrorWithSecretRefFilter(t *testing.T) {
+	r := &GRPCRouteReconciler{Client: fake.NewClientBuilder().Build()}
+	route := &gatewayv1.GRPCRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: "route", Namespace: "default"},
+		Spec: gatewayv1.GRPCRouteSpec{Rules: []gatewayv1.GRPCRouteRule{
+			{BackendRefs: []gatewayv1.GRPCBackendRef{{BackendRef: gatewayv1.BackendRef{
+				BackendObjectReference: gatewayv1.BackendObjectReference{Kind: ptrTo(gatewayv1.Kind("ConfigMap")), Name: "cm"},
+			}}}},
+			{Filters: []gatewayv1.GRPCRouteFilter{{
+				Type: gatewayv1.GRPCRouteFilterRequestHeaderModifier,
+				RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+					Add: []gatewayv1.HTTPHeader{{Name: "X-Key", Value: "$secret://vault/1/key"}},
+				},
+			}}},
+		}},
+	}
+
+	err := r.processGRPCRoute(provider.NewDefaultTranslateContext(context.Background()), route)
+	require.Error(t, err)
+	assert.True(t, types.IsSomeReasonError(err, gatewayv1.RouteReasonInvalidKind))
+	require.Error(t, grpcRouteFilterSecretRefError(route))
 }
 
 func TestIngressReconcile_RecordsEventForSecretRefAnnotation(t *testing.T) {
@@ -114,4 +161,45 @@ func TestIngressReconcile_RecordsEventForSecretRefAnnotation(t *testing.T) {
 	event := <-recorder.Events
 	assert.Contains(t, event, "Warning InvalidAnnotation")
 	assert.Contains(t, event, annotations.AnnotationsCsrfKey)
+}
+
+// A missing plugin config must not retract an Ingress whose annotations are
+// already void because of a secret reference.
+func TestIngressReconcile_SecretRefAnnotationSkipsMissingPluginConfig(t *testing.T) {
+	scheme := retractPluginConfigScheme(t)
+	ingress := &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: retractPluginConfigNamespace,
+			Name:      "ing",
+			Annotations: map[string]string{
+				annotations.AnnotationsCsrfKey:          "$env://KEY",
+				annotations.AnnotationsPluginConfigName: "missing",
+			},
+		},
+		Spec: networkingv1.IngressSpec{IngressClassName: ptrTo("apisix")},
+	}
+	cli := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(retractIngressClass(), ingress).
+		WithStatusSubresource(ingress).
+		WithIndex(&v1alpha1.HTTPRoutePolicy{}, indexer.PolicyTargetRefs,
+			func(client.Object) []string { return nil }).
+		Build()
+	recorder := record.NewFakeRecorder(10)
+	prov := &recordingProvider{}
+	r := &IngressReconciler{
+		Client:        cli,
+		Scheme:        scheme,
+		Log:           logr.Discard(),
+		EventRecorder: recorder,
+		Provider:      prov,
+		Updater:       &recordingUpdater{},
+		Readier:       newRetractReadier(t, cli),
+	}
+
+	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: retractIngressKey})
+	require.NoError(t, err)
+	assert.Empty(t, prov.deleted)
+	assert.Equal(t, 1, prov.updated)
+	require.Len(t, recorder.Events, 1)
+	assert.Contains(t, <-recorder.Events, "Warning InvalidAnnotation")
 }
