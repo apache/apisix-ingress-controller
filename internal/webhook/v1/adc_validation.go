@@ -215,47 +215,50 @@ func (v *adcAdmissionValidator) buildIngressClassConfigs(ctx context.Context, ob
 	return v.buildConfigs(tctx)
 }
 
-// skippedValidationPlugins run their configured code while APISIX checks
+// validationCodePlugins run their configured code while APISIX checks
 // their schema, so admission never sends them to the gateway.
-var skippedValidationPlugins = []string{
+var validationCodePlugins = []string{
 	"serverless-pre-function",
 	"serverless-post-function",
 }
 
-func dropSkippedValidationPlugins(plugins map[string]any) {
-	for _, name := range skippedValidationPlugins {
+func dropValidationCodePlugins(plugins map[string]any) {
+	for _, name := range validationCodePlugins {
 		delete(plugins, name)
 	}
 }
 
-func stripSkippedValidationPlugins(result *adctranslator.TranslateResult) {
-	dropSkippedValidationPlugins(result.GlobalRules)
-	dropSkippedValidationPlugins(result.PluginMetadata)
+// stripValidationCode drops config that APISIX runs while validating it:
+// serverless plugins and route filter_func.
+func stripValidationCode(result *adctranslator.TranslateResult) {
+	dropValidationCodePlugins(result.GlobalRules)
+	dropValidationCodePlugins(result.PluginMetadata)
 	for _, consumer := range result.Consumers {
 		if consumer != nil {
-			dropSkippedValidationPlugins(consumer.Plugins)
+			dropValidationCodePlugins(consumer.Plugins)
 		}
 	}
 	for _, service := range result.Services {
 		if service == nil {
 			continue
 		}
-		dropSkippedValidationPlugins(service.Plugins)
+		dropValidationCodePlugins(service.Plugins)
 		for _, route := range service.Routes {
 			if route != nil {
-				dropSkippedValidationPlugins(route.Plugins)
+				dropValidationCodePlugins(route.Plugins)
+				route.FilterFunc = ""
 			}
 		}
 		for _, route := range service.StreamRoutes {
 			if route != nil {
-				dropSkippedValidationPlugins(route.Plugins)
+				dropValidationCodePlugins(route.Plugins)
 			}
 		}
 	}
 }
 
 func (v *adcAdmissionValidator) newTask(obj client.Object, configs map[internaltypes.NamespacedNameKind]adctypes.Config, resourceTypes []string, result *adctranslator.TranslateResult) *adcclient.Task {
-	stripSkippedValidationPlugins(result)
+	stripValidationCode(result)
 	return &adcclient.Task{
 		Name:          utils.NamespacedNameKind(obj).String(),
 		Labels:        label.GenLabel(obj),

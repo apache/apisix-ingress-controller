@@ -92,7 +92,7 @@ func requireValidateRequest(t *testing.T, r *http.Request) {
 	require.Equal(t, "/validate", r.URL.Path)
 }
 
-func TestStripSkippedValidationPlugins(t *testing.T) {
+func TestStripValidationCode(t *testing.T) {
 	plugins := func() adctypes.Plugins {
 		return adctypes.Plugins{
 			"serverless-pre-function":  map[string]any{"functions": []any{"return function() end"}},
@@ -107,14 +107,14 @@ func TestStripSkippedValidationPlugins(t *testing.T) {
 		Services: []*adctypes.Service{
 			{
 				Plugins:      plugins(),
-				Routes:       []*adctypes.Route{{Plugins: plugins()}, nil},
+				Routes:       []*adctypes.Route{{Plugins: plugins(), FilterFunc: "function(vars) return true end"}, nil},
 				StreamRoutes: []*adctypes.StreamRoute{{Plugins: plugins()}, nil},
 			},
 			nil,
 		},
 	}
 
-	stripSkippedValidationPlugins(result)
+	stripValidationCode(result)
 
 	want := map[string]any{"real-ip": map[string]any{"source": "http_x_forwarded_for"}}
 	require.Equal(t, want, map[string]any(result.GlobalRules))
@@ -122,5 +122,6 @@ func TestStripSkippedValidationPlugins(t *testing.T) {
 	require.Equal(t, want, map[string]any(result.Consumers[0].Plugins))
 	require.Equal(t, want, map[string]any(result.Services[0].Plugins))
 	require.Equal(t, want, map[string]any(result.Services[0].Routes[0].Plugins))
+	require.Empty(t, result.Services[0].Routes[0].FilterFunc)
 	require.Equal(t, want, map[string]any(result.Services[0].StreamRoutes[0].Plugins))
 }

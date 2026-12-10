@@ -279,7 +279,7 @@ func TestApisixRouteValidator_FailsOpenWhenADCUnavailable(t *testing.T) {
 	require.Empty(t, warnings)
 }
 
-func TestApisixRouteValidator_SkipsServerlessPluginsInADCValidation(t *testing.T) {
+func TestApisixRouteValidator_SkipsValidationCodeInADCValidation(t *testing.T) {
 	var body []byte
 	serverURL := withMockADCServer(t, func(w http.ResponseWriter, r *http.Request) {
 		requireValidateRequest(t, r)
@@ -298,6 +298,10 @@ func TestApisixRouteValidator_SkipsServerlessPluginsInADCValidation(t *testing.T
 			IngressClassName: "apisix",
 			HTTP: []apisixv2.ApisixRouteHTTP{{
 				Name: "rule",
+				Match: apisixv2.ApisixRouteHTTPMatch{
+					Paths:      []string{"/*"},
+					FilterFunc: "function(vars) return true end",
+				},
 				Backends: []apisixv2.ApisixRouteHTTPBackend{{
 					ServiceName:        "backend",
 					ServicePort:        intstr.FromInt(80),
@@ -344,4 +348,5 @@ func TestApisixRouteValidator_SkipsServerlessPluginsInADCValidation(t *testing.T
 	require.Contains(t, string(body), "real-ip")
 	require.NotContains(t, string(body), "serverless-pre-function")
 	require.NotContains(t, string(body), "serverless-post-function")
+	require.NotContains(t, string(body), "filter_func")
 }
