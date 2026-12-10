@@ -40,7 +40,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ADC_VERSION: dev
   BENCHMARK_ROUTES: ${{ github.event.inputs.routes }}
   BENCHMARK_CONSUMERS: ${{ github.event.inputs.consumers }}
 
@@ -93,15 +92,6 @@ jobs:
       - name: Install Gateway API And CRDs
         run: |
           make install
-
-      - name: Extract adc binary
-        if: ${{ env.ADC_VERSION == 'dev' }}
-        run: |
-          docker create --name adc-temp ghcr.io/api7/adc:dev
-          docker cp adc-temp:/adc adc
-          docker rm adc-temp
-          ./adc --version
-          echo "ADC_BIN=$(pwd)/adc" >> $GITHUB_ENV
 
       - name: Run Benchmark Test
         shell: bash
