@@ -31,7 +31,7 @@ var (
 	DisableGatewayAPI = os.Getenv("DISABLE_GATEWAY_API") == "true"
 
 	IngressImage   = cmp.Or(os.Getenv("INGRESS_IMAGE"), "apache/apisix-ingress-controller:dev")
-	ADCImage       = cmp.Or(os.Getenv("ADC_IMAGE"), "ghcr.io/api7/adc:0.33.1") // keep in sync with ADC_VERSION in Makefile
+	ADCImage       = cmp.Or(os.Getenv("ADC_IMAGE"), "ghcr.io/api7/adc:0.33.2") // keep in sync with ADC_VERSION in Makefile
 	DataplaneImage = cmp.Or(os.Getenv("DATAPLANE_IMAGE"), "apache/apisix:dev")
 )
 

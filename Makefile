@@ -29,7 +29,7 @@ KIND_NAME ?= apisix-ingress-cluster
 CLOUD_PROVIDER_KIND_VERSION ?= v0.6.0
 CLOUD_PROVIDER_KIND_PID ?= /tmp/cloud-provider-kind.pid
 
-ADC_VERSION ?= 0.33.1
+ADC_VERSION ?= 0.33.2
 export ADC_IMAGE ?= ghcr.io/api7/adc:$(ADC_VERSION)
 
 DIR := $(shell pwd)
