@@ -1,0 +1,241 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package apisix
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	adctypes "github.com/apache/apisix-ingress-controller/api/adc"
+	"github.com/apache/apisix-ingress-controller/api/v1alpha1"
+	adcclient "github.com/apache/apisix-ingress-controller/internal/adc/client"
+	"github.com/apache/apisix-ingress-controller/internal/types"
+)
+
+var conflictTestEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func gatewayProxyKey(name string) types.NamespacedNameKind {
+	return types.NamespacedNameKind{Namespace: "default", Name: name, Kind: types.KindGatewayProxy}
+}
+
+func conflictTestConfig(name string, createdAfter time.Duration, targets ...string) adctypes.Config {
+	return adctypes.Config{
+		Name:        gatewayProxyKey(name).String(),
+		BackendType: "apisix",
+		ServerAddrs: []string{"http://apisix:9180"},
+		Targets:     targets,
+		CreatedAt:   conflictTestEpoch.Add(createdAfter),
+	}
+}
+
+func TestResolveTargetConflicts(t *testing.T) {
+	cases := []struct {
+		name    string
+		configs []adctypes.Config
+		unused  []string
+		want    map[string]targetConflict
+	}{
+		{
+			name: "distinct targets do not conflict",
+			configs: []adctypes.Config{
+				conflictTestConfig("a", 0, "Service default/a:9180"),
+				conflictTestConfig("b", time.Second, "Service default/b:9180"),
+			},
+			want: map[string]targetConflict{},
+		},
+		{
+			name: "the earliest created GatewayProxy wins",
+			configs: []adctypes.Config{
+				conflictTestConfig("a", time.Second, "Service default/x:9180"),
+				conflictTestConfig("b", 0, "Service default/x:9180", "endpoint 10.0.0.1:9180"),
+			},
+			want: map[string]targetConflict{
+				"a": {holder: "default/b", targets: []string{"Service default/x:9180"}},
+			},
+		},
+		{
+			name: "the name breaks a creation time tie",
+			configs: []adctypes.Config{
+				conflictTestConfig("b", 0, "Service default/x:9180"),
+				conflictTestConfig("a", 0, "Service default/x:9180"),
+			},
+			want: map[string]targetConflict{
+				"b": {holder: "default/a", targets: []string{"Service default/x:9180"}},
+			},
+		},
+		{
+			name: "a referenced GatewayProxy wins over an older unreferenced one",
+			configs: []adctypes.Config{
+				conflictTestConfig("old", 0, "Service default/x:9180"),
+				conflictTestConfig("new", time.Second, "Service default/x:9180"),
+			},
+			unused: []string{"old"},
+			want: map[string]targetConflict{
+				"old": {holder: "default/new", targets: []string{"Service default/x:9180"}},
+			},
+		},
+		{
+			name: "a GatewayProxy that is not synced does not block others",
+			configs: []adctypes.Config{
+				conflictTestConfig("a", 0, "Service default/x:9180"),
+				conflictTestConfig("b", time.Second, "Service default/x:9180", "Service default/y:9180"),
+				conflictTestConfig("c", 2*time.Second, "Service default/y:9180"),
+			},
+			want: map[string]targetConflict{
+				"b": {holder: "default/a", targets: []string{"Service default/x:9180"}},
+			},
+		},
+		{
+			name: "a config without targets never conflicts",
+			configs: []adctypes.Config{
+				conflictTestConfig("a", 0),
+				conflictTestConfig("b", time.Second),
+			},
+			want: map[string]targetConflict{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			configs := map[types.NamespacedNameKind]adctypes.Config{}
+			for _, cfg := range tc.configs {
+				var key types.NamespacedNameKind
+				require.NoError(t, key.FromString(cfg.Name))
+				configs[key] = cfg
+			}
+			unused := map[types.NamespacedNameKind]bool{}
+			for _, name := range tc.unused {
+				unused[gatewayProxyKey(name)] = true
+			}
+
+			got := resolveTargetConflicts(configs, func(key types.NamespacedNameKind) bool { return !unused[key] })
+
+			want := map[types.NamespacedNameKind]targetConflict{}
+			for name, conflict := range tc.want {
+				want[gatewayProxyKey(name)] = conflict
+			}
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+func recordPushedConfigs(t *testing.T) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var pushed []string
+	withMockADCServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var req adcclient.ADCServerRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		mu.Lock()
+		pushed = append(pushed, req.Task.Opts.CacheKey)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(adctypes.SyncResult{Status: adctypes.StatusSuccess})
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		defer func() { pushed = nil }()
+		return pushed
+	}
+}
+
+func dataPlaneAvailableWritten(t *testing.T, updater *fakeUpdater, name string) *metav1.Condition {
+	t.Helper()
+	var cond *metav1.Condition
+	for _, u := range updater.updates {
+		if u.NamespacedName != gatewayProxyKey(name).NamespacedName() {
+			continue
+		}
+		gp := u.Mutator.Mutate(&v1alpha1.GatewayProxy{}).(*v1alpha1.GatewayProxy)
+		for i := range gp.Status.Conditions {
+			if gp.Status.Conditions[i].Type == GatewayProxyConditionDataPlaneAvailable {
+				cond = &gp.Status.Conditions[i]
+			}
+		}
+	}
+	return cond
+}
+
+// TestSyncSkipsGatewayProxyThatSharesATarget covers the sync side of a target conflict:
+// only the earliest created GatewayProxy is pushed, the other one is reported on its
+// status instead, and takes over once the holder is gone.
+func TestSyncSkipsGatewayProxyThatSharesATarget(t *testing.T) {
+	pushed := recordPushedConfigs(t)
+	updater := &fakeUpdater{}
+	d := newTestProvider(t)
+	d.updater = updater
+
+	first := conflictTestConfig("first", 0, "Service default/apisix-admin:9180")
+	second := conflictTestConfig("second", time.Second, "Service default/apisix-admin:9180")
+	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-1", Kind: types.KindGateway},
+		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("first"): first})
+	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-2", Kind: types.KindGateway},
+		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("second"): second})
+
+	require.NoError(t, d.sync(context.Background()))
+	assert.Equal(t, []string{first.Name}, pushed())
+
+	cond := dataPlaneAvailableWritten(t, updater, "second")
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, GatewayProxyReasonTargetConflict, cond.Reason)
+	assert.Contains(t, cond.Message, "[Service default/apisix-admin:9180] already synced by GatewayProxy default/first")
+
+	d.configManager.DeleteConfig(gatewayProxyKey("first"))
+	updater.updates = nil
+
+	require.NoError(t, d.sync(context.Background()))
+	assert.Equal(t, []string{second.Name}, pushed())
+	cond = dataPlaneAvailableWritten(t, updater, "second")
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionTrue, cond.Status)
+}
+
+// TestDeleteDoesNotPushAConfigThatLostItsTarget covers moving a Gateway to another
+// GatewayProxy for the same target: deleting the old Gateway leaves the old GatewayProxy
+// without referrers, and pushing its now empty resource set would wipe what the
+// GatewayProxy still in use synced to the same target.
+func TestDeleteDoesNotPushAConfigThatLostItsTarget(t *testing.T) {
+	pushed := recordPushedConfigs(t)
+	d := newTestProvider(t)
+
+	oldGateway := &gatewayv1.Gateway{
+		TypeMeta:   metav1.TypeMeta{Kind: types.KindGateway, APIVersion: gatewayv1.GroupVersion.String()},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "old"},
+	}
+	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "old", Kind: types.KindGateway},
+		map[types.NamespacedNameKind]adctypes.Config{
+			gatewayProxyKey("old"): conflictTestConfig("old", 0, "Service default/apisix-admin:9180"),
+		})
+	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "new", Kind: types.KindGateway},
+		map[types.NamespacedNameKind]adctypes.Config{
+			gatewayProxyKey("new"): conflictTestConfig("new", time.Second, "Service default/apisix-admin:9180"),
+		})
+
+	require.NoError(t, d.Delete(context.Background(), oldGateway))
+	assert.Empty(t, pushed())
+}

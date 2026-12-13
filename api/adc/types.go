@@ -825,6 +825,12 @@ type Config struct {
 	// cacheKey and re-derive it from the data plane before computing the diff. It is a
 	// per-request flag set on the sync path, not part of the translated configuration.
 	BypassCache bool
+
+	// Targets and CreatedAt come from the GatewayProxy this config was translated from.
+	// They decide which config is synced when several write to the same target; see
+	// utils.GatewayProxyTargets.
+	Targets   []string
+	CreatedAt time.Time
 }
 
 // MarshalJSON implements custom JSON marshaling for adcConfig

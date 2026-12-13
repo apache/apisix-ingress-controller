@@ -502,7 +502,11 @@ func (d *apisixProvider) syncEvictedConfigsNow(
 	ctx context.Context,
 	configs map[types.NamespacedNameKind]adctypes.Config,
 ) {
-	for _, cfg := range configs {
+	conflicts := d.targetConflicts()
+	for key, cfg := range configs {
+		if _, ok := conflicts[key]; ok {
+			continue
+		}
 		_, err := d.syncConfigNow(ctx, cfg.Name, func() (adcclient.SyncInput, error) {
 			resources, err := d.store.GetResources(cfg.Name)
 			if err != nil {
@@ -583,13 +587,21 @@ func (d *apisixProvider) Start(ctx context.Context) error {
 // config whose build itself failed (a local error, before anything reached the data
 // plane) is left out of results entirely and its status goes untouched this round,
 // logged here rather than silently treated as either outcome; see
-// updateStatusFromSyncResults for what results feeds into.
+// updateStatusFromSyncResults for what results feeds into. A config that loses a target
+// conflict is not pushed at all, see resolveTargetConflicts.
 func (d *apisixProvider) sync(ctx context.Context) error {
 	configs := d.configManager.List()
+	conflicts := d.targetConflicts()
 
 	results := map[string]types.ADCExecutionErrors{}
 	var errs []error
-	for _, config := range configs {
+	for key, config := range configs {
+		if conflict, ok := conflicts[key]; ok {
+			d.log.Info("skipping GatewayProxy that shares a target with another GatewayProxy",
+				"config", config.Name, "holder", conflict.holder, "targets", conflict.targets)
+			d.reportTargetConflict(config.Name, conflict)
+			continue
+		}
 		result, err := d.syncConfigNow(ctx, config.Name, func() (adcclient.SyncInput, error) {
 			resources, err := d.store.GetResources(config.Name)
 			if err != nil {

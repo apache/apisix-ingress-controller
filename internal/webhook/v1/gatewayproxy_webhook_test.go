@@ -24,6 +24,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	v1alpha1 "github.com/apache/apisix-ingress-controller/api/v1alpha1"
@@ -31,6 +32,7 @@ import (
 
 const (
 	candidateName = "candidate"
+	existingName  = "existing"
 )
 
 func buildGatewayProxyValidator(t *testing.T, objects ...runtime.Object) *GatewayProxyCustomValidator {
@@ -190,27 +192,32 @@ func TestGatewayProxyValidator_NoWarnings(t *testing.T) {
 	require.Empty(t, warnings)
 }
 
-func TestGatewayProxyValidator_DetectsServiceConflict(t *testing.T) {
-	existing := newGatewayProxy()
-	existing.Name = "existing"
-
-	service := &corev1.Service{
+func newAdminKeySecret(name string) *corev1.Secret {
+	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "control-plane",
-			Namespace: "default",
-		},
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key",
+			Name:      name,
 			Namespace: "default",
 		},
 		Data: map[string][]byte{
 			"token": []byte("value"),
 		},
 	}
+}
 
-	validator := buildGatewayProxyValidator(t, existing, service, secret)
+func newControlPlaneService() *corev1.Service {
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "control-plane",
+			Namespace: "default",
+		},
+	}
+}
+
+func TestGatewayProxyValidator_DetectsServiceConflict(t *testing.T) {
+	existing := newGatewayProxy()
+	existing.Name = existingName
+
+	validator := buildGatewayProxyValidator(t, existing, newControlPlaneService(), newAdminKeySecret("admin-key"))
 
 	candidate := newGatewayProxy()
 	candidate.Name = candidateName
@@ -219,22 +226,13 @@ func TestGatewayProxyValidator_DetectsServiceConflict(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, warnings, 0)
 	require.Contains(t, err.Error(), "gateway proxy configuration conflict")
-	require.Contains(t, err.Error(), "Service default/control-plane port 9180")
-	require.Contains(t, err.Error(), "AdminKey secret default/admin-key:token")
+	require.Contains(t, err.Error(), "default/candidate and default/existing")
+	require.Contains(t, err.Error(), "[Service default/control-plane:9180]")
 }
 
 func TestGatewayProxyValidator_DetectsEndpointConflict(t *testing.T) {
-	existing := newGatewayProxyWithEndpoints("existing", []string{"https://127.0.0.1:9443", "https://10.0.0.1:9443"})
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key",
-			Namespace: "default",
-		},
-		Data: map[string][]byte{
-			"token": []byte("value"),
-		},
-	}
-	validator := buildGatewayProxyValidator(t, existing, secret)
+	existing := newGatewayProxyWithEndpoints(existingName, []string{"https://127.0.0.1:9443", "https://10.0.0.1:9443"})
+	validator := buildGatewayProxyValidator(t, existing, newAdminKeySecret("admin-key"))
 
 	candidate := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.1:9443", "https://127.0.0.1:9443"})
 
@@ -242,126 +240,78 @@ func TestGatewayProxyValidator_DetectsEndpointConflict(t *testing.T) {
 	require.Error(t, err)
 	require.Len(t, warnings, 0)
 	require.Contains(t, err.Error(), "gateway proxy configuration conflict")
-	require.Contains(t, err.Error(), "endpoints [https://10.0.0.1:9443, https://127.0.0.1:9443]")
-	require.Contains(t, err.Error(), "AdminKey secret default/admin-key:token")
+	require.Contains(t, err.Error(), "[endpoint 10.0.0.1:9443, endpoint 127.0.0.1:9443]")
 }
 
-func TestGatewayProxyValidator_AllowsDistinctGatewayGroups(t *testing.T) {
-	existing := newGatewayProxyWithEndpoints("existing", []string{"https://127.0.0.1:9443"})
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key",
-			Namespace: "default",
-		},
-		Data: map[string][]byte{
-			"token": []byte("value"),
-		},
-	}
-	service := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "control-plane",
-			Namespace: "default",
-		},
-	}
-	validator := buildGatewayProxyValidator(t, existing, secret, service)
-
-	candidate := newGatewayProxy()
-	candidate.Name = candidateName
-	candidate.Spec.Provider.ControlPlane.Service = &v1alpha1.ProviderService{
-		Name: "control-plane",
-		Port: 9180,
-	}
-
-	warnings, err := validator.ValidateCreate(context.Background(), candidate)
-	require.NoError(t, err)
-	require.Empty(t, warnings)
-}
-
-func TestGatewayProxyValidator_AllowsServiceConflictWithDifferentAdminSecret(t *testing.T) {
+func TestGatewayProxyValidator_DetectsServiceDNSEndpointConflict(t *testing.T) {
 	existing := newGatewayProxy()
-	existing.Name = "existing"
+	existing.Name = existingName
+	validator := buildGatewayProxyValidator(t, existing, newControlPlaneService(), newAdminKeySecret("admin-key"))
+
+	candidate := newGatewayProxyWithEndpoints(candidateName, []string{"http://control-plane.default.svc.cluster.local:9180"})
+
+	_, err := validator.ValidateCreate(context.Background(), candidate)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "[Service default/control-plane:9180]")
+}
+
+func TestGatewayProxyValidator_AllowsDistinctTargets(t *testing.T) {
+	existing := newGatewayProxyWithEndpoints(existingName, []string{"https://127.0.0.1:9443"})
+	validator := buildGatewayProxyValidator(t, existing, newAdminKeySecret("admin-key"), newControlPlaneService())
+
+	candidate := newGatewayProxy()
+	candidate.Name = candidateName
+
+	warnings, err := validator.ValidateCreate(context.Background(), candidate)
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+}
+
+// The admin key does not identify an APISIX instance: APISIX accepts several admin keys,
+// and a full sync with any of them replaces what the other GatewayProxy wrote.
+func TestGatewayProxyValidator_DetectsConflictWithDifferentAdminKey(t *testing.T) {
+	existing := newGatewayProxy()
+	existing.Name = existingName
 
 	candidate := newGatewayProxy()
 	candidate.Name = candidateName
 	setSecretAdminKey(candidate, "admin-key-alt", "token")
 
-	service := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "control-plane",
-			Namespace: "default",
-		},
-	}
-	existingSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key",
-			Namespace: "default",
-		},
-		Data: map[string][]byte{
-			"token": []byte("value"),
-		},
-	}
-	altSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key-alt",
-			Namespace: "default",
-		},
-		Data: map[string][]byte{
-			"token": []byte("value"),
-		},
-	}
+	validator := buildGatewayProxyValidator(t, existing, newControlPlaneService(), newAdminKeySecret("admin-key"), newAdminKeySecret("admin-key-alt"))
 
-	validator := buildGatewayProxyValidator(t, existing, service, existingSecret, altSecret)
-
-	warnings, err := validator.ValidateCreate(context.Background(), candidate)
-	require.NoError(t, err)
-	require.Empty(t, warnings)
-}
-
-func TestGatewayProxyValidator_DetectsInlineAdminKeyConflict(t *testing.T) {
-	existing := newGatewayProxyWithEndpoints("existing", []string{"https://127.0.0.1:9443", "https://10.0.0.1:9443"})
-	setInlineAdminKey(existing, "inline-cred")
-
-	candidate := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.1:9443"})
-	setInlineAdminKey(candidate, "inline-cred")
-
-	validator := buildGatewayProxyValidator(t, existing)
-
-	warnings, err := validator.ValidateCreate(context.Background(), candidate)
+	_, err := validator.ValidateCreate(context.Background(), candidate)
 	require.Error(t, err)
-	require.Len(t, warnings, 0)
 	require.Contains(t, err.Error(), "gateway proxy configuration conflict")
-	require.Contains(t, err.Error(), "control plane endpoints [https://10.0.0.1:9443]")
-	require.Contains(t, err.Error(), "inline AdminKey value")
+
+	inline := newGatewayProxyWithEndpoints("inline", []string{"http://control-plane.default.svc:9180"})
+	setInlineAdminKey(inline, "inline-cred")
+	_, err = validator.ValidateCreate(context.Background(), inline)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "gateway proxy configuration conflict")
 }
 
-func TestGatewayProxyValidator_AllowsEndpointOverlapWithDifferentAdminKey(t *testing.T) {
-	existing := newGatewayProxyWithEndpoints("existing", []string{"https://127.0.0.1:9443", "https://10.0.0.1:9443"})
+func TestGatewayProxyValidator_UpdateRejectsNewConflict(t *testing.T) {
+	existing := newGatewayProxyWithEndpoints(existingName, []string{"https://10.0.0.1:9443"})
+	validator := buildGatewayProxyValidator(t, existing, newAdminKeySecret("admin-key"))
 
-	candidate := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.1:9443", "https://192.168.0.1:9443"})
-	setSecretAdminKey(candidate, "admin-key-alt", "token")
+	old := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.2:9443"})
+	updated := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.2:9443", "https://10.0.0.1:9443"})
 
-	existingSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key",
-			Namespace: "default",
-		},
-		Data: map[string][]byte{
-			"token": []byte("value"),
-		},
-	}
-	altSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "admin-key-alt",
-			Namespace: "default",
-		},
-		Data: map[string][]byte{
-			"token": []byte("value"),
-		},
-	}
+	_, err := validator.ValidateUpdate(context.Background(), old, updated)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "[endpoint 10.0.0.1:9443]")
+}
 
-	validator := buildGatewayProxyValidator(t, existing, existingSecret, altSecret)
+func TestGatewayProxyValidator_UpdateWarnsOnExistingConflict(t *testing.T) {
+	existing := newGatewayProxyWithEndpoints(existingName, []string{"https://10.0.0.1:9443"})
+	validator := buildGatewayProxyValidator(t, existing, newAdminKeySecret("admin-key"))
 
-	warnings, err := validator.ValidateCreate(context.Background(), candidate)
+	old := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.1:9443"})
+	updated := old.DeepCopy()
+	updated.Spec.Provider.ControlPlane.TlsVerify = ptr.To(false)
+
+	warnings, err := validator.ValidateUpdate(context.Background(), old, updated)
 	require.NoError(t, err)
-	require.Empty(t, warnings)
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "gateway proxy configuration conflict")
 }

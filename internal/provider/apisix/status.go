@@ -43,7 +43,21 @@ const (
 
 	GatewayProxyReasonDataPlaneAvailable           = "DataPlaneAvailable"
 	GatewayProxyReasonDataPlaneInstanceUnavailable = "DataPlaneInstanceUnavailable"
+	// GatewayProxyReasonTargetConflict means the GatewayProxy is not synced because
+	// another GatewayProxy is already synced to the same target.
+	GatewayProxyReasonTargetConflict = "TargetConflict"
 )
+
+// reportTargetConflict marks a GatewayProxy that is skipped for a target conflict. Without
+// it, the condition would keep whatever the last round that did sync it reported.
+func (d *apisixProvider) reportTargetConflict(configName string, conflict targetConflict) {
+	var gatewayProxy types.NamespacedNameKind
+	if err := gatewayProxy.FromString(configName); err != nil {
+		d.log.Error(err, "failed to parse config name as a GatewayProxy key", "configName", configName)
+		return
+	}
+	d.updateStatus(gatewayProxy, newGatewayProxyDataPlaneAvailableCondition(false, GatewayProxyReasonTargetConflict, conflict.message()))
+}
 
 // updateStatusFromSyncResults updates every resource and GatewayProxy status this
 // round's sync results call for. results holds one entry per config sync() actually

@@ -170,8 +170,7 @@ stringData:
 				g.Expect(err.Error()).To(ContainSubstring("gateway proxy configuration conflict"))
 				g.Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("%s/%s", s.Namespace(), conflictingProxy)))
 				g.Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("%s/%s", s.Namespace(), initialProxy)))
-				g.Expect(err.Error()).To(ContainSubstring("Service"))
-				g.Expect(err.Error()).To(ContainSubstring("AdminKey secret"))
+				g.Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("Service %s/%s:9180", s.Namespace(), serviceName)))
 			}).WithTimeout(scaffold.DefaultTimeout).ProbeEvery(scaffold.DefaultInterval).Should(Succeed())
 
 			Expect(s.DeleteResource("GatewayProxy", initialProxy)).ShouldNot(HaveOccurred())
@@ -179,7 +178,7 @@ stringData:
 			Expect(s.DeleteResource("Secret", secretName)).ShouldNot(HaveOccurred())
 		})
 
-		It("should reject GatewayProxy that overlaps endpoints when sharing inline AdminKey value", func() {
+		It("should reject GatewayProxy that overlaps endpoints of an existing one", func() {
 			gatewayProxyTemplate := `
 apiVersion: apisix.apache.org/v1alpha1
 kind: GatewayProxy
@@ -210,12 +209,11 @@ spec:
 
 			Eventually(func(g Gomega) {
 				err := s.CreateResourceFromString(fmt.Sprintf(gatewayProxyTemplate, conflictingProxy, endpointB, endpointC, inlineKey))
-				g.Expect(err).Should(HaveOccurred(), "expecting conflict for overlapping endpoints with shared AdminKey")
+				g.Expect(err).Should(HaveOccurred(), "expecting conflict for overlapping endpoints")
 				g.Expect(err.Error()).To(ContainSubstring("gateway proxy configuration conflict"))
 				g.Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("%s/%s", s.Namespace(), conflictingProxy)))
 				g.Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("%s/%s", s.Namespace(), existingProxy)))
-				g.Expect(err.Error()).To(ContainSubstring("control plane endpoints"))
-				g.Expect(err.Error()).To(ContainSubstring("inline AdminKey value"))
+				g.Expect(err.Error()).To(ContainSubstring("endpoint 10.0.0.1:9443"))
 			}).WithTimeout(scaffold.DefaultTimeout).ProbeEvery(scaffold.DefaultInterval).Should(Succeed())
 		})
 

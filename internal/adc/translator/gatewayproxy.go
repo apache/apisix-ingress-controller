@@ -52,6 +52,8 @@ func (t *Translator) TranslateGatewayProxyToConfig(tctx *provider.TranslateConte
 	cfg := types.Config{
 		Name:        utils.NamespacedNameKind(gatewayProxy).String(),
 		BackendType: cp.Mode,
+		Targets:     utils.GatewayProxyTargets(gatewayProxy),
+		CreatedAt:   gatewayProxy.CreationTimestamp.Time,
 	}
 
 	if cp.TlsVerify != nil {
