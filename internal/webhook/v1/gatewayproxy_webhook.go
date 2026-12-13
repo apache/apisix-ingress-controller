@@ -128,8 +128,8 @@ func (v *GatewayProxyCustomValidator) collectWarnings(ctx context.Context, gp *v
 }
 
 // validateGatewayProxyConflict rejects a GatewayProxy that shares a control plane target
-// with another GatewayProxy. A conflict the old object already had is only reported as a
-// warning, so unrelated edits and re-applies of existing objects are not blocked.
+// with another GatewayProxy. Targets the old object already shared with it are only reported
+// as a warning, so unrelated edits and re-applies of existing objects are not blocked.
 func (v *GatewayProxyCustomValidator) validateGatewayProxyConflict(ctx context.Context, gp, old *v1alpha1.GatewayProxy) (admission.Warnings, error) {
 	targets := utils.GatewayProxyTargets(gp)
 	if len(targets) == 0 {
@@ -159,7 +159,8 @@ func (v *GatewayProxyCustomValidator) validateGatewayProxyConflict(ctx context.C
 			other.GetNamespace(), other.GetName(),
 			strings.Join(shared, ", "),
 		)
-		if len(utils.SharedGatewayProxyTargets(oldTargets, otherTargets)) > 0 {
+		oldShared := utils.SharedGatewayProxyTargets(oldTargets, otherTargets)
+		if len(utils.SharedGatewayProxyTargets(shared, oldShared)) == len(shared) {
 			warnings = append(warnings, msg)
 			continue
 		}

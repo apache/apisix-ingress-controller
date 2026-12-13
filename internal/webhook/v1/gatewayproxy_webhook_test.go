@@ -315,3 +315,16 @@ func TestGatewayProxyValidator_UpdateWarnsOnExistingConflict(t *testing.T) {
 	require.Len(t, warnings, 1)
 	require.Contains(t, warnings[0], "gateway proxy configuration conflict")
 }
+
+func TestGatewayProxyValidator_UpdateRejectsNewlySharedTarget(t *testing.T) {
+	existing := newGatewayProxyWithEndpoints(existingName, []string{"https://10.0.0.1:9443", "https://10.0.0.2:9443"})
+	validator := buildGatewayProxyValidator(t, existing, newAdminKeySecret("admin-key"))
+
+	old := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.1:9443"})
+	updated := newGatewayProxyWithEndpoints(candidateName, []string{"https://10.0.0.1:9443", "https://10.0.0.2:9443"})
+
+	warnings, err := validator.ValidateUpdate(context.Background(), old, updated)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "endpoint 10.0.0.2:9443")
+	require.Empty(t, warnings)
+}

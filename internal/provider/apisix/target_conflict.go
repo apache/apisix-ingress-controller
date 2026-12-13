@@ -107,3 +107,10 @@ func (d *apisixProvider) targetConflicts() map[types.NamespacedNameKind]targetCo
 		return d.configManager.HasResource(key, isGatewayProxyReferrer)
 	})
 }
+
+// hasTargetConflicts reports whether any GatewayProxy is skipped for a target conflict.
+// Removing a GatewayProxy or one of its referrers can then hand a target to one whose
+// resources were never pushed, which only a full sync does.
+func (d *apisixProvider) hasTargetConflicts() bool {
+	return len(d.targetConflicts()) > 0
+}

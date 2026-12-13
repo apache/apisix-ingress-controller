@@ -270,6 +270,7 @@ func (d *apisixProvider) Delete(ctx context.Context, obj client.Object) error {
 		labels = label.GenLabel(obj)
 	}
 	nnk := utils.NamespacedNameKind(obj)
+	handsOverTargets := immediateSync && d.hasTargetConflicts()
 
 	removed, err := d.removeResourceState(nnk, resourceTypes, labels, plugins, wholeConfig)
 	if err != nil {
@@ -279,6 +280,9 @@ func (d *apisixProvider) Delete(ctx context.Context, obj client.Object) error {
 	// source of a config and no scheduled sync will pick it up.
 	if immediateSync {
 		d.syncEvictedConfigsNow(ctx, removed)
+		if handsOverTargets {
+			d.syncNotify()
+		}
 		return nil
 	}
 	// Syncing pushes the whole store to every data plane. Objects this controller never
@@ -644,9 +648,13 @@ func (d *apisixProvider) updateConfigForGatewayProxy(tctx *provider.TranslateCon
 
 	nnk := utils.NamespacedNameKind(gp)
 	if config == nil {
+		handsOverTargets := d.hasTargetConflicts()
 		d.Lock()
 		d.configManager.DeleteConfig(nnk)
 		d.Unlock()
+		if handsOverTargets {
+			d.syncNotify()
+		}
 		return nil
 	}
 
