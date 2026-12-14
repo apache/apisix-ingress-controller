@@ -114,6 +114,28 @@ func (s *ConfigManager[K, T]) List() map[K]T {
 	return configs
 }
 
+// ListReferenced returns every config and, from the same view, the keys of the configs
+// referenced by a resource that match accepts.
+func (s *ConfigManager[K, T]) ListReferenced(match func(K) bool) (map[K]T, map[K]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	configs := make(map[K]T, len(s.configs))
+	for k, v := range s.configs {
+		configs[k] = v
+	}
+	referenced := make(map[K]bool)
+	for resource, configKeys := range s.resourceConfigKeys {
+		if !match(resource) {
+			continue
+		}
+		for _, key := range configKeys {
+			referenced[key] = true
+		}
+	}
+	return configs, referenced
+}
+
 func (s *ConfigManager[K, T]) UpdateConfig(key K, cfg T) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

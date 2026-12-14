@@ -107,7 +107,7 @@ status:
     message: "[Service apisix/apisix-admin:9180] already synced by GatewayProxy default/apisix-config; this GatewayProxy is not synced while it shares a target with it"
 ```
 
-Two `GatewayProxy` resources share a target when they reference the same Service and port, or list the same endpoint. An endpoint that is a Service DNS name, such as `http://apisix-admin.apisix.svc.cluster.local:9180`, is the same target as a reference to that Service. The admission webhook rejects creating a `GatewayProxy` that shares a target with an existing one, as well as updates that introduce such a conflict.
+Two `GatewayProxy` resources share a target when they reference the same Service and port, or list the same endpoint. Endpoints with different path prefixes, such as `https://admin.example.com/prod` and `https://admin.example.com/staging`, are different targets. An endpoint without a path prefix whose host is a Service DNS name in the default cluster domain, such as `http://apisix-admin.apisix.svc:9180` or `http://apisix-admin.apisix.svc.cluster.local:9180`, is the same target as a reference to that Service. The admission webhook rejects creating a `GatewayProxy` that shares a target with an existing one, as well as updates that introduce such a conflict.
 
 To resolve the conflict, point every Gateway and IngressClass that should share the control plane to a single `GatewayProxy`.
 

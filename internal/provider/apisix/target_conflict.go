@@ -101,11 +101,20 @@ func resolveTargetConflicts(
 	return conflicts
 }
 
+// configsAndTargetConflicts returns every config known and its target conflicts, both
+// from one snapshot so that a sync pushes the configs the conflicts were resolved for.
+func (d *apisixProvider) configsAndTargetConflicts() (
+	map[types.NamespacedNameKind]adctypes.Config,
+	map[types.NamespacedNameKind]targetConflict,
+) {
+	configs, inUse := d.configManager.ListReferenced(isGatewayProxyReferrer)
+	return configs, resolveTargetConflicts(configs, func(key types.NamespacedNameKind) bool { return inUse[key] })
+}
+
 // targetConflicts resolves target conflicts among every config currently known.
 func (d *apisixProvider) targetConflicts() map[types.NamespacedNameKind]targetConflict {
-	return resolveTargetConflicts(d.configManager.List(), func(key types.NamespacedNameKind) bool {
-		return d.configManager.HasResource(key, isGatewayProxyReferrer)
-	})
+	_, conflicts := d.configsAndTargetConflicts()
+	return conflicts
 }
 
 // hasTargetConflicts reports whether any GatewayProxy is skipped for a target conflict.

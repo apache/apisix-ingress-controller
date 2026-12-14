@@ -28,6 +28,9 @@ import (
 	"github.com/apache/apisix-ingress-controller/api/v1alpha1"
 )
 
+// Only names in the default cluster domain are known to be Services of this cluster.
+const clusterDomainSuffix = ".cluster.local"
+
 // GatewayProxyTargets returns the control plane targets a GatewayProxy writes to. A
 // full sync replaces everything the controller manages on a target, so two GatewayProxies
 // sharing any target overwrite each other.
@@ -70,12 +73,14 @@ func serviceTarget(namespace, name, port string) string {
 	return fmt.Sprintf("Service %s/%s:%s", namespace, name, port)
 }
 
+// endpointTarget keeps the path prefix, as requests to the Admin API are sent below it
+// and a reverse proxy can route each prefix to a different control plane.
 func endpointTarget(endpoint string) string {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" {
 		return "endpoint " + endpoint
 	}
-	host := strings.ToLower(u.Hostname())
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	port := u.Port()
 	if port == "" {
 		port = "80"
@@ -83,9 +88,13 @@ func endpointTarget(endpoint string) string {
 			port = "443"
 		}
 	}
-	// <service>.<namespace>.svc[.<cluster domain>]
-	if labels := strings.Split(host, "."); len(labels) >= 3 && labels[2] == "svc" {
-		return serviceTarget(labels[1], labels[0], port)
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	if path == "" {
+		if svc, ns, ok := strings.Cut(strings.TrimSuffix(host, clusterDomainSuffix), "."); ok {
+			if ns, ok := strings.CutSuffix(ns, ".svc"); ok && !strings.Contains(ns, ".") {
+				return serviceTarget(ns, svc, port)
+			}
+		}
 	}
-	return "endpoint " + net.JoinHostPort(host, port)
+	return "endpoint " + net.JoinHostPort(host, port) + path
 }

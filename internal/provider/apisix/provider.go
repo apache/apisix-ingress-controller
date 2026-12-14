@@ -594,8 +594,7 @@ func (d *apisixProvider) Start(ctx context.Context) error {
 // updateStatusFromSyncResults for what results feeds into. A config that loses a target
 // conflict is not pushed at all, see resolveTargetConflicts.
 func (d *apisixProvider) sync(ctx context.Context) error {
-	configs := d.configManager.List()
-	conflicts := d.targetConflicts()
+	configs, conflicts := d.configsAndTargetConflicts()
 
 	results := map[string]types.ADCExecutionErrors{}
 	var errs []error
