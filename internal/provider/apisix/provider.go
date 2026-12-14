@@ -94,10 +94,10 @@ type apisixProvider struct {
 	standaloneSyncer *adcclient.StandaloneSyncer
 
 	updater status.Updater
-	// resourceFailures holds which non-GatewayProxy resources currently have a sync
-	// error recorded, so the next round that stops seeing one can clear it. GatewayProxy
-	// keeps no such history: see updateStatusFromSyncResults.
-	resourceFailures map[types.NamespacedNameKind][]string
+	// resourceFailures holds, per config name, which non-GatewayProxy resources currently
+	// have a sync error recorded, so the next round that stops seeing one can clear it.
+	// GatewayProxy keeps no such history: see updateStatusFromSyncResults.
+	resourceFailures map[string]map[types.NamespacedNameKind][]string
 
 	readier readiness.ReadinessManager
 
@@ -623,7 +623,7 @@ func (d *apisixProvider) sync(ctx context.Context) error {
 		}
 	}
 
-	d.updateStatusFromSyncResults(ctx, results)
+	d.updateStatusFromSyncResults(ctx, configs, results)
 	return errors.Join(errs...)
 }
 

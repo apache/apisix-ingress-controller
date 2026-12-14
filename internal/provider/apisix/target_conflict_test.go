@@ -33,6 +33,7 @@ import (
 
 	adctypes "github.com/apache/apisix-ingress-controller/api/adc"
 	"github.com/apache/apisix-ingress-controller/api/v1alpha1"
+	apiv2 "github.com/apache/apisix-ingress-controller/api/v2"
 	adcclient "github.com/apache/apisix-ingress-controller/internal/adc/client"
 	"github.com/apache/apisix-ingress-controller/internal/adc/translator"
 	"github.com/apache/apisix-ingress-controller/internal/provider"
@@ -216,6 +217,49 @@ func TestSyncSkipsGatewayProxyThatSharesATarget(t *testing.T) {
 	cond = dataPlaneAvailableWritten(t, updater, "second")
 	require.NotNil(t, cond)
 	assert.Equal(t, metav1.ConditionTrue, cond.Status)
+}
+
+// TestSyncKeepsResourceFailuresOfASkippedGatewayProxy covers the resources of a
+// GatewayProxy that is skipped for a target conflict: they are not synced this round, so a
+// sync error recorded for them earlier must not be cleared.
+func TestSyncKeepsResourceFailuresOfASkippedGatewayProxy(t *testing.T) {
+	recordPushedConfigs(t)
+	updater := &fakeUpdater{}
+	d := newTestProvider(t)
+	d.updater = updater
+
+	first := conflictTestConfig("first", 0, "Service default/apisix-admin:9180")
+	second := conflictTestConfig("second", time.Second, "Service default/apisix-admin:9180")
+	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-1", Kind: types.KindGateway},
+		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("first"): first})
+	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-2", Kind: types.KindGateway},
+		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("second"): second})
+
+	firstRoute := types.NamespacedNameKind{Namespace: "default", Name: "first-route", Kind: types.KindApisixRoute}
+	secondRoute := types.NamespacedNameKind{Namespace: "default", Name: "second-route", Kind: types.KindApisixRoute}
+	const syncFailure = "unknown plugin"
+	d.resourceFailures = map[string]map[types.NamespacedNameKind][]string{
+		first.Name:  {firstRoute: {syncFailure}},
+		second.Name: {secondRoute: {syncFailure}},
+	}
+
+	require.NoError(t, d.sync(context.Background()))
+
+	accepted := map[string]bool{}
+	for _, u := range updater.updates {
+		if _, ok := u.Resource.(*apiv2.ApisixRoute); ok {
+			route := u.Mutator.Mutate(&apiv2.ApisixRoute{}).(*apiv2.ApisixRoute)
+			for _, c := range route.Status.Conditions {
+				if c.Type == string(apiv2.ConditionTypeAccepted) {
+					accepted[u.NamespacedName.Name] = c.Status == metav1.ConditionTrue
+				}
+			}
+		}
+	}
+	assert.Equal(t, map[string]bool{firstRoute.Name: true, secondRoute.Name: false}, accepted)
+	assert.Equal(t, map[string]map[types.NamespacedNameKind][]string{
+		second.Name: {secondRoute: {syncFailure}},
+	}, d.resourceFailures)
 }
 
 // TestDeleteDoesNotPushAConfigThatLostItsTarget covers moving a Gateway to another
