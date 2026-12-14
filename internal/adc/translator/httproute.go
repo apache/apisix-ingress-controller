@@ -444,6 +444,9 @@ func (t *Translator) translateBackendRef(tctx *provider.TranslateContext, ref ga
 	}
 
 	if service.Spec.Type == corev1.ServiceTypeExternalName {
+		if err := utils.ValidateExternalName(service.Spec.ExternalName); err != nil {
+			return nodes, protocol, err
+		}
 		port := 80
 		if ref.Port != nil {
 			port = int(*ref.Port)
