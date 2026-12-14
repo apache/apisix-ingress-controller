@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -598,6 +599,9 @@ func (d *apisixProvider) Start(ctx context.Context) error {
 // logged here rather than silently treated as either outcome; see
 // updateStatusFromSyncResults for what results feeds into. A config that loses a target
 // conflict is not pushed at all, see resolveTargetConflicts.
+// errConfigChanged means a config was deleted or changed after a sync took its snapshot.
+var errConfigChanged = errors.New("config changed since the sync started")
+
 func (d *apisixProvider) sync(ctx context.Context) error {
 	configs, conflicts := d.configsAndTargetConflicts()
 
@@ -611,12 +615,23 @@ func (d *apisixProvider) sync(ctx context.Context) error {
 			continue
 		}
 		result, err := d.syncConfigNow(ctx, config.Name, func() (adcclient.SyncInput, error) {
+			d.Lock()
+			defer d.Unlock()
+			// A GatewayProxy deleted since the snapshot has its resources dropped, and pushing
+			// none to its old target would wipe it. A changed one is pushed by the next sync.
+			if current, ok := d.configManager.GetConfig(key); !ok || !reflect.DeepEqual(current, config) {
+				return adcclient.SyncInput{}, errConfigChanged
+			}
 			resources, err := d.store.GetResources(config.Name)
 			if err != nil {
 				return adcclient.SyncInput{}, fmt.Errorf("failed to get resources from store: %w", err)
 			}
 			return adcclient.SyncInput{Name: config.Name, Config: config, Resources: resources}, nil
 		})
+		if errors.Is(err, errConfigChanged) {
+			d.log.V(1).Info("skipping GatewayProxy changed since the sync started", "config", config.Name)
+			continue
+		}
 		if result == nil {
 			d.log.Error(err, "failed to build sync input, leaving this GatewayProxy's status untouched this round", "config", config.Name)
 			errs = append(errs, fmt.Errorf("config %s: %w", config.Name, err))

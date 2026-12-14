@@ -103,6 +103,14 @@ func (s *ConfigManager[K, T]) Get(key K) map[K]T {
 	return configs
 }
 
+// GetConfig returns the config stored for key.
+func (s *ConfigManager[K, T]) GetConfig(key K) (T, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, ok := s.configs[key]
+	return cfg, ok
+}
+
 func (s *ConfigManager[K, T]) List() map[K]T {
 	s.mu.Lock()
 	defer s.mu.Unlock()
