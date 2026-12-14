@@ -337,39 +337,64 @@ func TestDeletingTheHolderTriggersAFullSync(t *testing.T) {
 	}
 }
 
-// TestDeletedGatewayProxyDropsItsResources covers recreating a deleted GatewayProxy: a
-// route deleted in between has no config left to be removed from, so the resources kept
-// for the deleted GatewayProxy would be synced again.
-func TestDeletedGatewayProxyDropsItsResources(t *testing.T) {
-	const proxyName, routeName = "recreated", "removed"
-	d := newTestProvider(t)
-	ctx := context.Background()
-
-	gatewayProxy := &v1alpha1.GatewayProxy{
+// TestDeletedGatewayProxyKeepsItsResources covers a GatewayProxy deleted while an
+// IngressClass still references it: the routes belong to the IngressClass, so they are kept
+// for a GatewayProxy recreated with the same name, and a route deleted or moved to another
+// GatewayProxy meanwhile is still removed from the deleted one.
+func TestDeletedGatewayProxyKeepsItsResources(t *testing.T) {
+	const deletedName, otherName, routeName = "recreated", "other", "route"
+	deleted := &v1alpha1.GatewayProxy{
 		TypeMeta:   metav1.TypeMeta{Kind: types.KindGatewayProxy, APIVersion: v1alpha1.GroupVersion.String()},
-		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: proxyName},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: deletedName},
 	}
 	route := &gatewayv1.HTTPRoute{
 		TypeMeta:   metav1.TypeMeta{Kind: types.KindHTTPRoute, APIVersion: gatewayv1.GroupVersion.String()},
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: routeName},
 	}
-	config := conflictTestConfig(proxyName, 0, "Service default/apisix-admin:9180")
-	d.configManager.Update(types.NamespacedNameKind{Name: "ingress-class", Kind: types.KindIngressClass},
-		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey(proxyName): config})
-	d.configManager.Update(utils.NamespacedNameKind(route),
-		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey(proxyName): config})
-	service := adctypes.NewDefaultService()
-	service.Name, service.ID, service.Labels = routeName, routeName, label.GenLabel(route)
-	require.NoError(t, d.store.Insert(config.Name, []string{adctypes.TypeService},
-		&adctypes.Resources{Services: []*adctypes.Service{service}}, service.Labels))
+	deletedConfig := conflictTestConfig(deletedName, 0, "Service default/apisix-a:9180")
+	otherConfig := conflictTestConfig(otherName, 0, "Service default/apisix-b:9180")
+	apply := func(d *apisixProvider, configs map[types.NamespacedNameKind]adctypes.Config) {
+		service := adctypes.NewDefaultService()
+		service.Name, service.ID, service.Labels = routeName, routeName, label.GenLabel(route)
+		require.NoError(t, d.applyResourceState(utils.NamespacedNameKind(route), configs, []string{adctypes.TypeService},
+			&adctypes.Resources{Services: []*adctypes.Service{service}}, service.Labels, pluginsNone))
+	}
+	servicesOf := func(d *apisixProvider, config adctypes.Config) int {
+		resources, err := d.store.GetResources(config.Name)
+		require.NoError(t, err)
+		return len(resources.Services)
+	}
 
-	require.NoError(t, d.Delete(ctx, gatewayProxy))
-	require.NoError(t, d.Delete(ctx, route))
-	d.configManager.UpdateConfig(gatewayProxyKey(proxyName), config)
+	for _, tc := range []struct {
+		name                   string
+		meanwhile              func(d *apisixProvider)
+		wantDeleted, wantOther int
+	}{
+		{name: "the route is kept", meanwhile: func(*apisixProvider) {}, wantDeleted: 1},
+		{
+			name:      "the route is deleted",
+			meanwhile: func(d *apisixProvider) { require.NoError(t, d.Delete(context.Background(), route)) },
+		},
+		{
+			name: "the route moves to another GatewayProxy",
+			meanwhile: func(d *apisixProvider) {
+				apply(d, map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey(otherName): otherConfig})
+			},
+			wantOther: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTestProvider(t)
+			apply(d, map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey(deletedName): deletedConfig})
 
-	resources, err := d.store.GetResources(config.Name)
-	require.NoError(t, err)
-	assert.Empty(t, resources.Services)
+			require.NoError(t, d.Delete(context.Background(), deleted))
+			tc.meanwhile(d)
+			d.configManager.UpdateConfig(gatewayProxyKey(deletedName), deletedConfig)
+
+			assert.Equal(t, tc.wantDeleted, servicesOf(d, deletedConfig))
+			assert.Equal(t, tc.wantOther, servicesOf(d, otherConfig))
+		})
+	}
 }
 
 // TestEvictedConfigOfADeletedGatewayProxyKeepsOffAHeldTarget covers deleting a referrer

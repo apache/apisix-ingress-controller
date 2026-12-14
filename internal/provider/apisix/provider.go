@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -235,7 +236,7 @@ func (d *apisixProvider) Delete(ctx context.Context, obj client.Object) error {
 	d.log.V(1).Info("deleting object", "object", utils.NamespacedNameKind(obj))
 
 	if _, ok := obj.(*v1alpha1.GatewayProxy); ok {
-		d.removeGatewayProxyConfig(utils.NamespacedNameKind(obj), true)
+		d.removeGatewayProxyConfig(utils.NamespacedNameKind(obj))
 		return nil
 	}
 
@@ -314,7 +315,13 @@ func (d *apisixProvider) applyResourceState(
 	d.Lock()
 	defer d.Unlock()
 
-	evicted := d.configManager.Update(rk, configs)
+	// Evict by key: the config of a deleted GatewayProxy is gone, while the resources
+	// stored for it are kept until their owner moves away from it.
+	evicted := slices.DeleteFunc(d.configManager.ConfigKeys(rk), func(key types.NamespacedNameKind) bool {
+		_, kept := configs[key]
+		return kept
+	})
+	d.configManager.Update(rk, configs)
 	if err := d.evictFromStore(rk, evicted, resourceTypes, labels, plugins); err != nil {
 		return err
 	}
@@ -357,15 +364,18 @@ func (d *apisixProvider) removeResourceState(
 	d.Lock()
 	defer d.Unlock()
 
+	// The store is cleaned by key, also for configs deleted since; only the configs that
+	// still exist are returned to be pushed.
+	keys := d.configManager.ConfigKeys(rk)
 	evicted := d.configManager.Get(rk)
 	d.configManager.Delete(rk)
 	if wholeConfig {
-		for _, cfg := range evicted {
-			d.store.DeleteAll(cfg.Name)
+		for _, key := range keys {
+			d.store.DeleteAll(key.String())
 		}
 		return evicted, nil
 	}
-	if err := d.evictFromStore(rk, evicted, resourceTypes, labels, plugins); err != nil {
+	if err := d.evictFromStore(rk, keys, resourceTypes, labels, plugins); err != nil {
 		return nil, err
 	}
 	return evicted, nil
@@ -377,27 +387,28 @@ func (d *apisixProvider) removeResourceState(
 // references it any more. Callers must already hold d.Lock.
 func (d *apisixProvider) evictFromStore(
 	rk types.NamespacedNameKind,
-	configs map[types.NamespacedNameKind]adctypes.Config,
+	gatewayProxies []types.NamespacedNameKind,
 	resourceTypes []string,
 	labels map[string]string,
 	plugins pluginSource,
 ) error {
-	for gatewayProxy, cfg := range configs {
-		if err := d.store.Delete(cfg.Name, resourceTypes, labels); err != nil {
-			return fmt.Errorf("store delete failed for config %s: %w", cfg.Name, err)
+	for _, gatewayProxy := range gatewayProxies {
+		configName := gatewayProxy.String()
+		if err := d.store.Delete(configName, resourceTypes, labels); err != nil {
+			return fmt.Errorf("store delete failed for config %s: %w", configName, err)
 		}
 		owner := rk
 		switch {
 		case plugins == pluginsFromGatewayProxy && !d.configManager.HasResource(gatewayProxy, isGatewayProxyReferrer):
 			owner = gatewayProxy
-			if err := d.store.SetPluginMetadata(cfg.Name, nil); err != nil {
-				return fmt.Errorf("store plugin metadata failed for config %s: %w", cfg.Name, err)
+			if err := d.store.SetPluginMetadata(configName, nil); err != nil {
+				return fmt.Errorf("store plugin metadata failed for config %s: %w", configName, err)
 			}
 		case plugins != pluginsFromResource:
 			continue
 		}
-		if err := d.store.SetGlobalRules(cfg.Name, owner, nil); err != nil {
-			return fmt.Errorf("store global rules failed for config %s: %w", cfg.Name, err)
+		if err := d.store.SetGlobalRules(configName, owner, nil); err != nil {
+			return fmt.Errorf("store global rules failed for config %s: %w", configName, err)
 		}
 	}
 	return nil
@@ -658,17 +669,13 @@ func (d *apisixProvider) NeedLeaderElection() bool {
 	return true
 }
 
-// removeGatewayProxyConfig removes the config of a GatewayProxy. Once the GatewayProxy is
-// deleted, the resources stored for it go too: deleting a resource no longer finds the
-// config to remove it from, so it would be synced again by a GatewayProxy of the same
-// name. Resources reconcile again when such a GatewayProxy is created.
-func (d *apisixProvider) removeGatewayProxyConfig(nnk types.NamespacedNameKind, deleted bool) {
+// removeGatewayProxyConfig stops syncing a GatewayProxy. The resources stored for it stay:
+// they belong to the Gateways and IngressClasses that still reference it, and are evicted
+// by key when their owner is deleted or moves to another GatewayProxy.
+func (d *apisixProvider) removeGatewayProxyConfig(nnk types.NamespacedNameKind) {
 	handsOverTargets := d.hasTargetConflicts()
 	d.Lock()
 	d.configManager.DeleteConfig(nnk)
-	if deleted {
-		d.store.DeleteAll(nnk.String())
-	}
 	d.Unlock()
 	if handsOverTargets {
 		d.syncNotify()
@@ -684,7 +691,7 @@ func (d *apisixProvider) updateConfigForGatewayProxy(tctx *provider.TranslateCon
 
 	nnk := utils.NamespacedNameKind(gp)
 	if config == nil {
-		d.removeGatewayProxyConfig(nnk, false)
+		d.removeGatewayProxyConfig(nnk)
 		return nil
 	}
 

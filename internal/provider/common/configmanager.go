@@ -103,6 +103,14 @@ func (s *ConfigManager[K, T]) Get(key K) map[K]T {
 	return configs
 }
 
+// ConfigKeys returns the keys of the configs resource is associated with, including those
+// whose config has been deleted since.
+func (s *ConfigManager[K, T]) ConfigKeys(resource K) []K {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.resourceConfigKeys[resource])
+}
+
 // GetConfig returns the config stored for key.
 func (s *ConfigManager[K, T]) GetConfig(key K) (T, bool) {
 	s.mu.Lock()
