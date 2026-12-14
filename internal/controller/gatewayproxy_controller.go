@@ -103,7 +103,7 @@ func (r *GatewayProxyController) Reconcile(ctx context.Context, req ctrl.Request
 				Kind:       KindGatewayProxy,
 				APIVersion: v1alpha1.GroupVersion.String(),
 			}
-			err = r.Provider.Update(ctx, tctx, &gp)
+			err = r.Provider.Delete(ctx, &gp)
 		}
 		return ctrl.Result{}, err
 	}

@@ -106,9 +106,19 @@ func (d *apisixProvider) updateStatusFromSyncResults(
 		}
 	}
 
-	for _, config := range configs {
-		if _, synced := results[config.Name]; !synced && d.resourceFailures[config.Name] != nil {
-			resourceFailures[config.Name] = d.resourceFailures[config.Name]
+	for key, config := range configs {
+		if _, synced := results[config.Name]; synced {
+			continue
+		}
+		for resourceKey, msgs := range d.resourceFailures[config.Name] {
+			// A resource moved to another config is no longer this config's to report.
+			if _, owned := d.configManager.Get(resourceKey)[key]; !owned {
+				continue
+			}
+			if resourceFailures[config.Name] == nil {
+				resourceFailures[config.Name] = map[types.NamespacedNameKind][]string{}
+			}
+			resourceFailures[config.Name][resourceKey] = msgs
 		}
 	}
 

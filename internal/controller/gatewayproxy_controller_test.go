@@ -30,18 +30,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/apache/apisix-ingress-controller/api/v1alpha1"
-	"github.com/apache/apisix-ingress-controller/internal/provider"
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
 	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
-type gatewayProxyUpdateRecorder struct {
+type gatewayProxyDeleteRecorder struct {
 	recordingProvider
-	updatedKeys []internaltypes.NamespacedNameKind
+	deletedKeys []internaltypes.NamespacedNameKind
 }
 
-func (p *gatewayProxyUpdateRecorder) Update(_ context.Context, _ *provider.TranslateContext, obj client.Object) error {
-	p.updatedKeys = append(p.updatedKeys, utils.NamespacedNameKind(obj))
+func (p *gatewayProxyDeleteRecorder) Delete(_ context.Context, obj client.Object) error {
+	p.deletedKeys = append(p.deletedKeys, utils.NamespacedNameKind(obj))
 	return nil
 }
 
@@ -50,7 +49,7 @@ func (p *gatewayProxyUpdateRecorder) Update(_ context.Context, _ *provider.Trans
 func TestGatewayProxyReconcile_DeletedGatewayProxyKeepsItsKind(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
-	p := &gatewayProxyUpdateRecorder{}
+	p := &gatewayProxyDeleteRecorder{}
 	r := &GatewayProxyController{
 		Client:   fake.NewClientBuilder().WithScheme(scheme).Build(),
 		Scheme:   scheme,
@@ -63,5 +62,6 @@ func TestGatewayProxyReconcile_DeletedGatewayProxyKeepsItsKind(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []internaltypes.NamespacedNameKind{
 		{Namespace: key.Namespace, Name: key.Name, Kind: internaltypes.KindGatewayProxy},
-	}, p.updatedKeys)
+	}, p.deletedKeys)
+	require.Zero(t, p.updated)
 }

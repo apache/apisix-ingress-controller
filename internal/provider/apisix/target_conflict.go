@@ -111,6 +111,19 @@ func (d *apisixProvider) configsAndTargetConflicts() (
 	return configs, resolveTargetConflicts(configs, func(key types.NamespacedNameKind) bool { return inUse[key] })
 }
 
+// evictedTargetConflicts resolves target conflicts for pushing evicted configs. An evicted
+// config can be gone by now, e.g. as its GatewayProxy was deleted meanwhile, and must still
+// not push to a target another config holds.
+func (d *apisixProvider) evictedTargetConflicts(
+	evicted map[types.NamespacedNameKind]adctypes.Config,
+) map[types.NamespacedNameKind]targetConflict {
+	configs, inUse := d.configManager.ListReferenced(isGatewayProxyReferrer)
+	for key, cfg := range evicted {
+		configs[key] = cfg
+	}
+	return resolveTargetConflicts(configs, func(key types.NamespacedNameKind) bool { return inUse[key] })
+}
+
 // targetConflicts resolves target conflicts among every config currently known.
 func (d *apisixProvider) targetConflicts() map[types.NamespacedNameKind]targetConflict {
 	_, conflicts := d.configsAndTargetConflicts()

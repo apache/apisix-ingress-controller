@@ -233,6 +233,11 @@ func (d *apisixProvider) Update(ctx context.Context, tctx *provider.TranslateCon
 func (d *apisixProvider) Delete(ctx context.Context, obj client.Object) error {
 	d.log.V(1).Info("deleting object", "object", utils.NamespacedNameKind(obj))
 
+	if _, ok := obj.(*v1alpha1.GatewayProxy); ok {
+		d.removeGatewayProxyConfig(utils.NamespacedNameKind(obj), true)
+		return nil
+	}
+
 	var (
 		resourceTypes []string
 		labels        map[string]string
@@ -506,7 +511,7 @@ func (d *apisixProvider) syncEvictedConfigsNow(
 	ctx context.Context,
 	configs map[types.NamespacedNameKind]adctypes.Config,
 ) {
-	conflicts := d.targetConflicts()
+	conflicts := d.evictedTargetConflicts(configs)
 	for key, cfg := range configs {
 		if _, ok := conflicts[key]; ok {
 			continue
@@ -638,6 +643,23 @@ func (d *apisixProvider) NeedLeaderElection() bool {
 	return true
 }
 
+// removeGatewayProxyConfig removes the config of a GatewayProxy. Once the GatewayProxy is
+// deleted, the resources stored for it go too: deleting a resource no longer finds the
+// config to remove it from, so it would be synced again by a GatewayProxy of the same
+// name. Resources reconcile again when such a GatewayProxy is created.
+func (d *apisixProvider) removeGatewayProxyConfig(nnk types.NamespacedNameKind, deleted bool) {
+	handsOverTargets := d.hasTargetConflicts()
+	d.Lock()
+	d.configManager.DeleteConfig(nnk)
+	if deleted {
+		d.store.DeleteAll(nnk.String())
+	}
+	d.Unlock()
+	if handsOverTargets {
+		d.syncNotify()
+	}
+}
+
 // updateConfigForGatewayProxy update config for all referrers of the GatewayProxy
 func (d *apisixProvider) updateConfigForGatewayProxy(tctx *provider.TranslateContext, gp *v1alpha1.GatewayProxy) error {
 	config, err := d.translator.TranslateGatewayProxyToConfig(tctx, gp, d.DefaultResolveEndpoints)
@@ -647,13 +669,7 @@ func (d *apisixProvider) updateConfigForGatewayProxy(tctx *provider.TranslateCon
 
 	nnk := utils.NamespacedNameKind(gp)
 	if config == nil {
-		handsOverTargets := d.hasTargetConflicts()
-		d.Lock()
-		d.configManager.DeleteConfig(nnk)
-		d.Unlock()
-		if handsOverTargets {
-			d.syncNotify()
-		}
+		d.removeGatewayProxyConfig(nnk, false)
 		return nil
 	}
 

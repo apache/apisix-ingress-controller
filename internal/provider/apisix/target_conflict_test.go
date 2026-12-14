@@ -36,8 +36,10 @@ import (
 	apiv2 "github.com/apache/apisix-ingress-controller/api/v2"
 	adcclient "github.com/apache/apisix-ingress-controller/internal/adc/client"
 	"github.com/apache/apisix-ingress-controller/internal/adc/translator"
+	"github.com/apache/apisix-ingress-controller/internal/controller/label"
 	"github.com/apache/apisix-ingress-controller/internal/provider"
 	"github.com/apache/apisix-ingress-controller/internal/types"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 var conflictTestEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -221,7 +223,8 @@ func TestSyncSkipsGatewayProxyThatSharesATarget(t *testing.T) {
 
 // TestSyncKeepsResourceFailuresOfASkippedGatewayProxy covers the resources of a
 // GatewayProxy that is skipped for a target conflict: they are not synced this round, so a
-// sync error recorded for them earlier must not be cleared.
+// sync error recorded for them earlier must not be cleared, unless the resource has moved
+// to another GatewayProxy since.
 func TestSyncKeepsResourceFailuresOfASkippedGatewayProxy(t *testing.T) {
 	recordPushedConfigs(t)
 	updater := &fakeUpdater{}
@@ -237,10 +240,15 @@ func TestSyncKeepsResourceFailuresOfASkippedGatewayProxy(t *testing.T) {
 
 	firstRoute := types.NamespacedNameKind{Namespace: "default", Name: "first-route", Kind: types.KindApisixRoute}
 	secondRoute := types.NamespacedNameKind{Namespace: "default", Name: "second-route", Kind: types.KindApisixRoute}
+	// movedRoute failed through the second GatewayProxy and was then moved to the first.
+	movedRoute := types.NamespacedNameKind{Namespace: "default", Name: "moved-route", Kind: types.KindApisixRoute}
+	d.configManager.Update(firstRoute, map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("first"): first})
+	d.configManager.Update(secondRoute, map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("second"): second})
+	d.configManager.Update(movedRoute, map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey("first"): first})
 	const syncFailure = "unknown plugin"
 	d.resourceFailures = map[string]map[types.NamespacedNameKind][]string{
 		first.Name:  {firstRoute: {syncFailure}},
-		second.Name: {secondRoute: {syncFailure}},
+		second.Name: {secondRoute: {syncFailure}, movedRoute: {syncFailure}},
 	}
 
 	require.NoError(t, d.sync(context.Background()))
@@ -256,7 +264,7 @@ func TestSyncKeepsResourceFailuresOfASkippedGatewayProxy(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, map[string]bool{firstRoute.Name: true, secondRoute.Name: false}, accepted)
+	assert.Equal(t, map[string]bool{firstRoute.Name: true, secondRoute.Name: false, movedRoute.Name: true}, accepted)
 	assert.Equal(t, map[string]map[types.NamespacedNameKind][]string{
 		second.Name: {secondRoute: {syncFailure}},
 	}, d.resourceFailures)
@@ -292,28 +300,97 @@ func TestDeleteDoesNotPushAConfigThatLostItsTarget(t *testing.T) {
 // holds a shared target is deleted: the other GatewayProxy's resources were never pushed,
 // and no other change may trigger a sync for them.
 func TestDeletingTheHolderTriggersAFullSync(t *testing.T) {
-	d := newTestProvider(t)
-	d.translator = translator.NewTranslator(logr.Discard(), "")
-	deleted := &v1alpha1.GatewayProxy{
+	holder := &v1alpha1.GatewayProxy{
 		TypeMeta:   metav1.TypeMeta{Kind: types.KindGatewayProxy, APIVersion: v1alpha1.GroupVersion.String()},
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "first"},
 	}
+	for name, remove := range map[string]func(*apisixProvider) error{
+		"the holder is deleted": func(d *apisixProvider) error {
+			return d.Delete(context.Background(), holder)
+		},
+		"the holder no longer has a control plane": func(d *apisixProvider) error {
+			return d.Update(context.Background(), provider.NewDefaultTranslateContext(context.Background()), holder)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newTestProvider(t)
+			d.translator = translator.NewTranslator(logr.Discard(), "")
+
+			d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-1", Kind: types.KindGateway},
+				map[types.NamespacedNameKind]adctypes.Config{
+					gatewayProxyKey("first"): conflictTestConfig("first", 0, "Service default/apisix-admin:9180"),
+				})
+			require.NoError(t, remove(d))
+			assert.Empty(t, d.syncCh, "removing a GatewayProxy that shares no target must not trigger a sync")
+
+			d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-1", Kind: types.KindGateway},
+				map[types.NamespacedNameKind]adctypes.Config{
+					gatewayProxyKey("first"): conflictTestConfig("first", 0, "Service default/apisix-admin:9180"),
+				})
+			d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-2", Kind: types.KindGateway},
+				map[types.NamespacedNameKind]adctypes.Config{
+					gatewayProxyKey("second"): conflictTestConfig("second", time.Second, "Service default/apisix-admin:9180"),
+				})
+			require.NoError(t, remove(d))
+			assert.Len(t, d.syncCh, 1)
+		})
+	}
+}
+
+// TestDeletedGatewayProxyDropsItsResources covers recreating a deleted GatewayProxy: a
+// route deleted in between has no config left to be removed from, so the resources kept
+// for the deleted GatewayProxy would be synced again.
+func TestDeletedGatewayProxyDropsItsResources(t *testing.T) {
+	const proxyName, routeName = "recreated", "removed"
+	d := newTestProvider(t)
+	ctx := context.Background()
+
+	gatewayProxy := &v1alpha1.GatewayProxy{
+		TypeMeta:   metav1.TypeMeta{Kind: types.KindGatewayProxy, APIVersion: v1alpha1.GroupVersion.String()},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: proxyName},
+	}
+	route := &gatewayv1.HTTPRoute{
+		TypeMeta:   metav1.TypeMeta{Kind: types.KindHTTPRoute, APIVersion: gatewayv1.GroupVersion.String()},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: routeName},
+	}
+	config := conflictTestConfig(proxyName, 0, "Service default/apisix-admin:9180")
+	d.configManager.Update(types.NamespacedNameKind{Name: "ingress-class", Kind: types.KindIngressClass},
+		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey(proxyName): config})
+	d.configManager.Update(utils.NamespacedNameKind(route),
+		map[types.NamespacedNameKind]adctypes.Config{gatewayProxyKey(proxyName): config})
+	service := adctypes.NewDefaultService()
+	service.Name, service.ID, service.Labels = routeName, routeName, label.GenLabel(route)
+	require.NoError(t, d.store.Insert(config.Name, []string{adctypes.TypeService},
+		&adctypes.Resources{Services: []*adctypes.Service{service}}, service.Labels))
+
+	require.NoError(t, d.Delete(ctx, gatewayProxy))
+	require.NoError(t, d.Delete(ctx, route))
+	d.configManager.UpdateConfig(gatewayProxyKey(proxyName), config)
+
+	resources, err := d.store.GetResources(config.Name)
+	require.NoError(t, err)
+	assert.Empty(t, resources.Services)
+}
+
+// TestEvictedConfigOfADeletedGatewayProxyKeepsOffAHeldTarget covers deleting a referrer
+// of a GatewayProxy skipped for a target conflict while the GatewayProxy itself is being
+// deleted: its evicted config is gone by the time it is pushed, and must still not push
+// its empty resources to the target another GatewayProxy holds.
+func TestEvictedConfigOfADeletedGatewayProxyKeepsOffAHeldTarget(t *testing.T) {
+	pushed := recordPushedConfigs(t)
+	d := newTestProvider(t)
+
+	evicted := map[types.NamespacedNameKind]adctypes.Config{
+		gatewayProxyKey("second"): conflictTestConfig("second", time.Second, "Service default/apisix-admin:9180"),
+	}
+	d.syncEvictedConfigsNow(context.Background(), evicted)
+	assert.Equal(t, []string{gatewayProxyKey("second").String()}, pushed(),
+		"an evicted config that shares no target cleans up its target")
 
 	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-1", Kind: types.KindGateway},
 		map[types.NamespacedNameKind]adctypes.Config{
 			gatewayProxyKey("first"): conflictTestConfig("first", 0, "Service default/apisix-admin:9180"),
 		})
-	require.NoError(t, d.Update(context.Background(), provider.NewDefaultTranslateContext(context.Background()), deleted))
-	assert.Empty(t, d.syncCh, "deleting a GatewayProxy that shares no target must not trigger a sync")
-
-	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-1", Kind: types.KindGateway},
-		map[types.NamespacedNameKind]adctypes.Config{
-			gatewayProxyKey("first"): conflictTestConfig("first", 0, "Service default/apisix-admin:9180"),
-		})
-	d.configManager.Update(types.NamespacedNameKind{Namespace: "default", Name: "gw-2", Kind: types.KindGateway},
-		map[types.NamespacedNameKind]adctypes.Config{
-			gatewayProxyKey("second"): conflictTestConfig("second", time.Second, "Service default/apisix-admin:9180"),
-		})
-	require.NoError(t, d.Update(context.Background(), provider.NewDefaultTranslateContext(context.Background()), deleted))
-	assert.Len(t, d.syncCh, 1)
+	d.syncEvictedConfigsNow(context.Background(), evicted)
+	assert.Empty(t, pushed())
 }
