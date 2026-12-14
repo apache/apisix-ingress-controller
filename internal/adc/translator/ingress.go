@@ -31,6 +31,7 @@ import (
 
 	adctypes "github.com/apache/apisix-ingress-controller/api/adc"
 	apiv2 "github.com/apache/apisix-ingress-controller/api/v2"
+	"github.com/apache/apisix-ingress-controller/internal/adc/translator/annotations"
 	"github.com/apache/apisix-ingress-controller/internal/controller/label"
 	"github.com/apache/apisix-ingress-controller/internal/id"
 	"github.com/apache/apisix-ingress-controller/internal/provider"
@@ -83,7 +84,15 @@ func (t *Translator) TranslateIngress(
 
 	labels := label.GenLabel(obj)
 
-	config := t.TranslateIngressAnnotations(obj.Annotations)
+	// An annotation with a secret reference voids all annotations, and every
+	// route answers 500 instead of running without them.
+	var config *IngressConfig
+	refErr := annotations.ValidateValues(obj.Annotations)
+	if refErr != nil {
+		t.Log.Error(refErr, "ignoring Ingress annotations", "namespace", obj.Namespace, "name", obj.Name)
+	} else {
+		config = t.TranslateIngressAnnotations(obj.Annotations)
+	}
 
 	t.Log.V(1).Info("translating Ingress Annotations", "config", config)
 
@@ -111,6 +120,9 @@ func (t *Translator) TranslateIngress(
 				return nil, err
 			}
 			if svc != nil {
+				if refErr != nil {
+					setExtensionRefErrorResponse(svc)
+				}
 				result.Services = append(result.Services, svc)
 			}
 		}

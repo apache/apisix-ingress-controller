@@ -16,7 +16,11 @@
 package annotations
 
 import (
+	"fmt"
+	"sort"
 	"strings"
+
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 const (
@@ -142,6 +146,24 @@ func (e *extractor) GetStringsAnnotation(name string) []string {
 
 func (e *extractor) GetBoolAnnotation(name string) bool {
 	return e.annotations[name] == "true"
+}
+
+// ValidateValues rejects APISIX annotation values that hold a $secret:// or
+// $env:// reference, since APISIX would resolve them in plugin configuration.
+func ValidateValues(annotations map[string]string) error {
+	keys := make([]string, 0, len(annotations))
+	for k := range annotations {
+		if strings.HasPrefix(k, AnnotationsPrefix) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if utils.HasSecretRef(annotations[k]) {
+			return fmt.Errorf("annotation %q must not hold a $secret:// or $env:// reference", k)
+		}
+	}
+	return nil
 }
 
 // NewExtractor creates an annotation extractor.
