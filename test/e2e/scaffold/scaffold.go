@@ -66,6 +66,10 @@ type Options struct {
 	// NamespaceSelector is rendered into the namespace_selector of the
 	// controller configuration.
 	NamespaceSelector []string
+
+	// LimitSecretsToOwnNamespace sets secret_namespaces to the scaffold's own
+	// namespace, and grants Secret access there only.
+	LimitSecretsToOwnNamespace bool
 }
 
 type Scaffold struct {

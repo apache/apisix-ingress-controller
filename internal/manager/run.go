@@ -179,6 +179,7 @@ func Run(ctx context.Context, logger logr.Logger) error {
 	mgrOptions.Cache = cacheOptions(cfg.SecretNamespaces)
 	if len(cfg.SecretNamespaces) > 0 {
 		setupLog.Info("limiting the Secret cache to namespaces", "namespaces", cfg.SecretNamespaces)
+		mgrOptions.NewClient = newClientFunc(cfg.SecretNamespaces)
 	}
 
 	if cfg.Webhook != nil && cfg.Webhook.Enable {

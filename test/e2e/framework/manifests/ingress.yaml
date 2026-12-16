@@ -83,7 +83,9 @@ rules:
   - configmaps
   - namespaces
   - pods
+  {{- if not .SecretNamespaces }}
   - secrets
+  {{- end }}
   - services
   verbs:
   - get
@@ -261,6 +263,38 @@ subjects:
   name: apisix-ingress-controller-manager
   namespace: {{ .Namespace }}
 ---
+{{- range .SecretNamespaces }}
+# With secret_namespaces set, Secrets can be read only in those namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Namespace }}-apisix-ingress-secrets
+  namespace: {{ . }}
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Namespace }}-apisix-ingress-secrets
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Namespace }}-apisix-ingress-secrets
+subjects:
+- kind: ServiceAccount
+  name: apisix-ingress-controller-manager
+  namespace: {{ $.Namespace }}
+---
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -308,6 +342,12 @@ data:
                                         # The default value is 0 seconds, which means the controller will not sync.
                                         # If you want to enable the sync, set it to a positive value.
       init_sync_delay: {{ .InitSyncDelay | default "20m" }}
+    {{- if .SecretNamespaces }}
+    secret_namespaces:
+    {{- range .SecretNamespaces }}
+    - {{ . | quote }}
+    {{- end }}
+    {{- end }}
     {{- if .NamespaceSelector }}
     namespace_selector:
     {{- range .NamespaceSelector }}

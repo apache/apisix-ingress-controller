@@ -57,6 +57,9 @@ type IngressDeployOpts struct {
 	// Empty falls back to "auto" in the manifest; the shipped default is "off".
 	ListenerPortMatchMode string
 	NamespaceSelector     []string
+	// SecretNamespaces is rendered into secret_namespaces, and Secrets can then
+	// be read only in these namespaces, through a Role in each.
+	SecretNamespaces []string
 }
 
 // Methods rather than fields, so a caller that executes the template directly

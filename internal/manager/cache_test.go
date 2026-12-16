@@ -16,12 +16,18 @@
 package manager
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestCacheOptionsWithoutSecretNamespaces(t *testing.T) {
@@ -42,4 +48,30 @@ func TestCacheOptionsWithSecretNamespaces(t *testing.T) {
 			"team-a":         {},
 		}, byObject.Namespaces)
 	}
+}
+
+func TestSecretScopeClient(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, clientgoscheme.AddToScheme(scheme))
+	inScope := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "tls"}}
+	outOfScope := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-b", Name: "tls"}}
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "team-b", Name: "web"}}
+	base := fake.NewClientBuilder().WithScheme(scheme).WithObjects(inScope, outOfScope, svc).Build()
+
+	assert.Same(t, base, newSecretScopeClient(base, nil), "no wrapping without secret_namespaces")
+
+	c := newSecretScopeClient(base, []string{"ingress-apisix", "team-a"})
+	ctx := context.Background()
+
+	assert.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(inScope), &corev1.Secret{}))
+
+	err := c.Get(ctx, client.ObjectKeyFromObject(outOfScope), &corev1.Secret{})
+	require.Error(t, err)
+	assert.Equal(t, "secret team-b/tls is outside secret_namespaces [ingress-apisix, team-a], so the controller cannot read it", err.Error())
+
+	assert.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(svc), &corev1.Service{}), "other kinds are not limited")
+
+	assert.NoError(t, c.List(ctx, &corev1.SecretList{}, client.InNamespace("team-a")))
+	assert.Error(t, c.List(ctx, &corev1.SecretList{}, client.InNamespace("team-b")))
+	assert.NoError(t, c.List(ctx, &corev1.ServiceList{}, client.InNamespace("team-b")))
 }

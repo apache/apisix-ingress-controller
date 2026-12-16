@@ -64,7 +64,7 @@ secret_namespaces: []                   # Namespaces the controller reads Secret
                                         # controller needs get, list and watch on secrets only there, for example
                                         # through namespaced Roles instead of a ClusterRole rule. Secrets referenced from
                                         # other namespaces, such as TLS or consumer credentials, can't be read and
-                                        # the resources that use them fail to sync.
+                                        # the resources that use them fail to sync, with a status that names the Secret.
                                         # The default value is empty, which reads Secrets from all namespaces.
 
 provider:

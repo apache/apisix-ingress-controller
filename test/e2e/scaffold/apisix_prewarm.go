@@ -76,7 +76,8 @@ func isPoolable(o Options) bool {
 		!o.EnableWebhook &&
 		o.ControllerName == "" &&
 		o.APISIXAdminAPIKey == "" &&
-		len(o.NamespaceSelector) == 0
+		len(o.NamespaceSelector) == 0 &&
+		!o.LimitSecretsToOwnNamespace
 }
 
 // profileKey identifies the pool an environment belongs to. Within a process
