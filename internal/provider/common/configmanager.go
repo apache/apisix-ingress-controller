@@ -103,6 +103,22 @@ func (s *ConfigManager[K, T]) Get(key K) map[K]T {
 	return configs
 }
 
+// ConfigKeys returns the keys of the configs resource is associated with, including those
+// whose config has been deleted since.
+func (s *ConfigManager[K, T]) ConfigKeys(resource K) []K {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.resourceConfigKeys[resource])
+}
+
+// GetConfig returns the config stored for key.
+func (s *ConfigManager[K, T]) GetConfig(key K) (T, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, ok := s.configs[key]
+	return cfg, ok
+}
+
 func (s *ConfigManager[K, T]) List() map[K]T {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -112,6 +128,28 @@ func (s *ConfigManager[K, T]) List() map[K]T {
 		configs[k] = v
 	}
 	return configs
+}
+
+// ListReferenced returns every config and, from the same view, the keys of the configs
+// referenced by a resource that match accepts.
+func (s *ConfigManager[K, T]) ListReferenced(match func(K) bool) (map[K]T, map[K]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	configs := make(map[K]T, len(s.configs))
+	for k, v := range s.configs {
+		configs[k] = v
+	}
+	referenced := make(map[K]bool)
+	for resource, configKeys := range s.resourceConfigKeys {
+		if !match(resource) {
+			continue
+		}
+		for _, key := range configKeys {
+			referenced[key] = true
+		}
+	}
+	return configs, referenced
 }
 
 func (s *ConfigManager[K, T]) UpdateConfig(key K, cfg T) {

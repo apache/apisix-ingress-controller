@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -98,7 +99,11 @@ func (r *GatewayProxyController) Reconcile(ctx context.Context, req ctrl.Request
 		if client.IgnoreNotFound(err) == nil {
 			gp.Namespace = req.Namespace
 			gp.Name = req.Name
-			err = r.Provider.Update(ctx, tctx, &gp)
+			gp.TypeMeta = metav1.TypeMeta{
+				Kind:       KindGatewayProxy,
+				APIVersion: v1alpha1.GroupVersion.String(),
+			}
+			err = r.Provider.Delete(ctx, &gp)
 		}
 		return ctrl.Result{}, err
 	}

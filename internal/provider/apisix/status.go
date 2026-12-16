@@ -43,13 +43,28 @@ const (
 
 	GatewayProxyReasonDataPlaneAvailable           = "DataPlaneAvailable"
 	GatewayProxyReasonDataPlaneInstanceUnavailable = "DataPlaneInstanceUnavailable"
+	// GatewayProxyReasonTargetConflict means the GatewayProxy is not synced because
+	// another GatewayProxy is already synced to the same target.
+	GatewayProxyReasonTargetConflict = "TargetConflict"
 )
+
+// reportTargetConflict marks a GatewayProxy that is skipped for a target conflict. Without
+// it, the condition would keep whatever the last round that did sync it reported.
+func (d *apisixProvider) reportTargetConflict(configName string, conflict targetConflict) {
+	var gatewayProxy types.NamespacedNameKind
+	if err := gatewayProxy.FromString(configName); err != nil {
+		d.log.Error(err, "failed to parse config name as a GatewayProxy key", "configName", configName)
+		return
+	}
+	d.updateStatus(gatewayProxy, newGatewayProxyDataPlaneAvailableCondition(false, GatewayProxyReasonTargetConflict, conflict.message()))
+}
 
 // updateStatusFromSyncResults updates every resource and GatewayProxy status this
 // round's sync results call for. results holds one entry per config sync() actually
 // reached pushConfig for this round, success (a zero-value types.ADCExecutionErrors) or
-// failure; a config sync() could not even build a SyncInput for is absent here entirely
-// and its status is left untouched this round, see sync().
+// failure. A config in configs that sync() skipped for a target conflict or could not
+// even build a SyncInput for is absent here entirely, and its status and the failures
+// recorded for its resources are left untouched this round, see sync().
 //
 // GatewayProxy's DataPlaneAvailable condition is recomputed and written fresh every
 // round directly from this round's result, never compared against any remembered
@@ -64,8 +79,12 @@ const (
 // newly (or still) failing resources are written SyncFailed, and any resource that was
 // failing last round but isn't failing this one gets its error explicitly cleared with
 // an Accepted write.
-func (d *apisixProvider) updateStatusFromSyncResults(ctx context.Context, results map[string]types.ADCExecutionErrors) {
-	resourceFailures := map[types.NamespacedNameKind][]string{}
+func (d *apisixProvider) updateStatusFromSyncResults(
+	ctx context.Context,
+	configs map[types.NamespacedNameKind]adctypes.Config,
+	results map[string]types.ADCExecutionErrors,
+) {
+	resourceFailures := map[string]map[types.NamespacedNameKind][]string{}
 
 	for configName, execErrs := range results {
 		var gatewayProxy types.NamespacedNameKind
@@ -74,12 +93,32 @@ func (d *apisixProvider) updateStatusFromSyncResults(ctx context.Context, result
 			continue
 		}
 
-		gatewayProxyMsgs, failedEndpoints := d.classifySyncResult(configName, execErrs, resourceFailures)
+		failures := map[types.NamespacedNameKind][]string{}
+		gatewayProxyMsgs, failedEndpoints := d.classifySyncResult(configName, execErrs, failures)
+		if len(failures) > 0 {
+			resourceFailures[configName] = failures
+		}
 		if len(gatewayProxyMsgs) > 0 {
 			d.updateStatus(gatewayProxy, failureCondition(gatewayProxy, strings.Join(gatewayProxyMsgs, "; ")))
 			d.recordFailedEndpointEvents(ctx, gatewayProxy, failedEndpoints)
 		} else {
 			d.updateStatus(gatewayProxy, successCondition(gatewayProxy))
+		}
+	}
+
+	for key, config := range configs {
+		if _, synced := results[config.Name]; synced {
+			continue
+		}
+		for resourceKey, msgs := range d.resourceFailures[config.Name] {
+			// A resource moved to another config is no longer this config's to report.
+			if _, owned := d.configManager.Get(resourceKey)[key]; !owned {
+				continue
+			}
+			if resourceFailures[config.Name] == nil {
+				resourceFailures[config.Name] = map[types.NamespacedNameKind][]string{}
+			}
+			resourceFailures[config.Name][resourceKey] = msgs
 		}
 	}
 
@@ -139,18 +178,30 @@ func (d *apisixProvider) classifySyncResult(
 
 // applyResourceFailures writes this round's newly (or still) failing resources, and
 // clears the recorded error from any resource that was failing last round but isn't in
-// newFailures now. See updateStatusFromSyncResults for why resources use this delta
-// instead of GatewayProxy's full recompute.
-func (d *apisixProvider) applyResourceFailures(newFailures map[types.NamespacedNameKind][]string) {
-	for resourceKey, msgs := range newFailures {
+// newFailures now. Failures are keyed by config name, then by resource. See
+// updateStatusFromSyncResults for why resources use this delta instead of GatewayProxy's
+// full recompute.
+func (d *apisixProvider) applyResourceFailures(newFailures map[string]map[types.NamespacedNameKind][]string) {
+	failing := mergeResourceFailures(newFailures)
+	for resourceKey, msgs := range failing {
 		d.updateStatus(resourceKey, failureCondition(resourceKey, strings.Join(msgs, "; ")))
 	}
-	for resourceKey := range d.resourceFailures {
-		if _, stillFailing := newFailures[resourceKey]; !stillFailing {
+	for resourceKey := range mergeResourceFailures(d.resourceFailures) {
+		if _, stillFailing := failing[resourceKey]; !stillFailing {
 			d.updateStatus(resourceKey, successCondition(resourceKey))
 		}
 	}
 	d.resourceFailures = newFailures
+}
+
+func mergeResourceFailures(byConfig map[string]map[types.NamespacedNameKind][]string) map[types.NamespacedNameKind][]string {
+	merged := map[types.NamespacedNameKind][]string{}
+	for _, failures := range byConfig {
+		for resourceKey, msgs := range failures {
+			merged[resourceKey] = append(merged[resourceKey], msgs...)
+		}
+	}
+	return merged
 }
 
 // failureCondition and successCondition pick which condition a NamespacedNameKind
