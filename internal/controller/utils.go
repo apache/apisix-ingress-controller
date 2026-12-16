@@ -33,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -2015,6 +2016,42 @@ func resolvePublishService(
 
 // serviceLoadBalancerAddresses flattens the Service's LoadBalancer ingress
 // entries into address strings, keeping per-entry order: IP before hostname.
+// gatewayProxyPublishesService reports whether the status addresses of gatewayProxy come from
+// svc, that is it has no statusAddress and its publishService names svc. A bare name resolves
+// against the GatewayProxy's namespace, as in resolvePublishService.
+func gatewayProxyPublishesService(gatewayProxy *v1alpha1.GatewayProxy, svc *corev1.Service) bool {
+	if len(gatewayProxy.Spec.StatusAddress) > 0 || gatewayProxy.Spec.PublishService == "" {
+		return false
+	}
+	namespace, name, err := utils.SplitMetaNamespaceKey(gatewayProxy.Spec.PublishService)
+	if err != nil {
+		return false
+	}
+	if namespace == "" {
+		namespace = gatewayProxy.GetNamespace()
+	}
+	return namespace == svc.GetNamespace() && name == svc.GetName()
+}
+
+// publishServiceAddressChangedPredicate passes Service events that can change the addresses
+// published for it: creation, deletion, and updates of its type or load balancer status.
+func publishServiceAddressChangedPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldSvc, ok := e.ObjectOld.(*corev1.Service)
+			if !ok {
+				return false
+			}
+			newSvc, ok := e.ObjectNew.(*corev1.Service)
+			if !ok {
+				return false
+			}
+			return oldSvc.Spec.Type != newSvc.Spec.Type ||
+				!equality.Semantic.DeepEqual(oldSvc.Status.LoadBalancer, newSvc.Status.LoadBalancer)
+		},
+	}
+}
+
 func serviceLoadBalancerAddresses(svc *corev1.Service) []string {
 	var addrs []string
 	for _, ing := range svc.Status.LoadBalancer.Ingress {

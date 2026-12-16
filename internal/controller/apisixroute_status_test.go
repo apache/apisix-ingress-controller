@@ -31,6 +31,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/apache/apisix-ingress-controller/api/v1alpha1"
 	apiv2 "github.com/apache/apisix-ingress-controller/api/v2"
@@ -111,4 +112,64 @@ func TestApisixRouteSetLoadBalancerStatus(t *testing.T) {
 			assert.Equal(t, tt.want, ar.Status.LoadBalancer.Ingress)
 		})
 	}
+}
+
+func TestGatewayProxyPublishesService(t *testing.T) {
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "infra", Name: "apisix-lb"}}
+	tests := []struct {
+		name string
+		spec v1alpha1.GatewayProxySpec
+		want bool
+	}{
+		{name: "namespaced name", spec: v1alpha1.GatewayProxySpec{PublishService: "infra/apisix-lb"}, want: true},
+		{name: "bare name in the GatewayProxy namespace", spec: v1alpha1.GatewayProxySpec{PublishService: "apisix-lb"}, want: true},
+		{name: "other namespace", spec: v1alpha1.GatewayProxySpec{PublishService: "other/apisix-lb"}},
+		{name: "other service", spec: v1alpha1.GatewayProxySpec{PublishService: "infra/other"}},
+		{name: "statusAddress wins over publishService", spec: v1alpha1.GatewayProxySpec{
+			StatusAddress: []string{"10.0.0.1"}, PublishService: "infra/apisix-lb"}},
+		{name: "no publishService"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gp := &v1alpha1.GatewayProxy{ObjectMeta: metav1.ObjectMeta{Namespace: "infra", Name: "proxy"}, Spec: tt.spec}
+			assert.Equal(t, tt.want, gatewayProxyPublishesService(gp, svc))
+		})
+	}
+}
+
+func TestPublishServiceAddressChangedPredicate(t *testing.T) {
+	lb := func(addrs ...corev1.LoadBalancerIngress) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "infra", Name: "apisix-lb"},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer},
+			Status:     corev1.ServiceStatus{LoadBalancer: corev1.LoadBalancerStatus{Ingress: addrs}},
+		}
+	}
+	addrA := corev1.LoadBalancerIngress{IP: "203.0.113.10"}
+	addrB := corev1.LoadBalancerIngress{Hostname: "lb.example.com"}
+	relabeled := lb(addrA)
+	relabeled.Labels = map[string]string{"team": "edge"}
+	clusterIP := lb(addrA)
+	clusterIP.Spec.Type = corev1.ServiceTypeClusterIP
+
+	p := publishServiceAddressChangedPredicate()
+	tests := []struct {
+		name     string
+		old, new *corev1.Service
+		want     bool
+	}{
+		{name: "address assigned", old: lb(), new: lb(addrA), want: true},
+		{name: "address changed", old: lb(addrA), new: lb(addrB), want: true},
+		{name: "address removed", old: lb(addrA), new: lb(), want: true},
+		{name: "type changed", old: lb(addrA), new: clusterIP, want: true},
+		{name: "only labels changed", old: lb(addrA), new: relabeled},
+		{name: "nothing changed", old: lb(addrA), new: lb(addrA)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, p.Update(event.UpdateEvent{ObjectOld: tt.old, ObjectNew: tt.new}))
+		})
+	}
+	assert.True(t, p.Create(event.CreateEvent{Object: lb()}))
+	assert.True(t, p.Delete(event.DeleteEvent{Object: lb()}))
 }

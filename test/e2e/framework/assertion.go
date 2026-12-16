@@ -137,8 +137,13 @@ func PollUntilL4RoutePolicyHaveStatus(cli client.Client, timeout time.Duration, 
 func APIv2MustHaveCondition(t testing.TestingT, cli client.Client, timeout time.Duration, nn types.NamespacedName, obj client.Object, cond metav1.Condition) {
 	f := func(object client.Object) bool {
 		value := reflect.Indirect(reflect.ValueOf(object))
-		status, ok := value.FieldByName("Status").Interface().(apiv2.ApisixStatus)
-		if !ok {
+		var status apiv2.ApisixStatus
+		switch s := value.FieldByName("Status").Interface().(type) {
+		case apiv2.ApisixStatus:
+			status = s
+		case apiv2.ApisixRouteStatus:
+			status = s.ApisixStatus
+		default:
 			return false
 		}
 		if err := kubernetes.ConditionsHaveLatestObservedGeneration(object, status.Conditions); err != nil {

@@ -75,6 +75,8 @@ func (r *ApisixRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				predicate.AnnotationChangedPredicate{},
 				predicate.NewPredicateFuncs(TypePredicate[*corev1.Secret]()),
 				predicate.NewPredicateFuncs(TypePredicate[*corev1.Namespace]()),
+				// a publish Service's address lives in its status, which never bumps the generation
+				predicate.NewPredicateFuncs(TypePredicate[*corev1.Service]()),
 			),
 		).
 		Watches(
@@ -89,6 +91,12 @@ func (r *ApisixRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		).
 		Watches(&discoveryv1.EndpointSlice{},
 			handler.EnqueueRequestsFromMapFunc(r.listApisixRoutesForService),
+		).
+		// The route status carries the addresses of a GatewayProxy's publishService, so a
+		// change of that Service's load balancer address has to reach the routes.
+		Watches(&corev1.Service{},
+			handler.EnqueueRequestsFromMapFunc(r.listApisixRoutesForPublishService),
+			builder.WithPredicates(publishServiceAddressChangedPredicate()),
 		).
 		Watches(&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(r.listApisixRoutesForSecret),
@@ -196,6 +204,9 @@ func (r *ApisixRouteReconciler) setLoadBalancerStatus(ctx context.Context, tctx 
 		return
 	}
 	var ingress []apiv2.ApisixRouteLoadBalancerIngress
+	if len(addresses) > 0 {
+		ingress = make([]apiv2.ApisixRouteLoadBalancerIngress, 0, len(addresses))
+	}
 	for _, addr := range addresses {
 		ingress = append(ingress, apiv2.ApisixRouteLoadBalancerIngress{IP: addr.IP, Hostname: addr.Hostname})
 	}
@@ -665,6 +676,27 @@ func (r *ApisixRouteReconciler) listApisixRouteForIngressClass(ctx context.Conte
 
 func (r *ApisixRouteReconciler) listApisixRouteForGatewayProxy(ctx context.Context, object client.Object) (requests []reconcile.Request) {
 	return listIngressClassRequestsForGatewayProxy(ctx, r.Client, object, r.Log, r.listApisixRouteForIngressClass)
+}
+
+// listApisixRoutesForPublishService returns the ApisixRoutes served by any GatewayProxy that
+// publishes the given Service's addresses through publishService.
+func (r *ApisixRouteReconciler) listApisixRoutesForPublishService(ctx context.Context, obj client.Object) []reconcile.Request {
+	svc, ok := obj.(*corev1.Service)
+	if !ok {
+		return nil
+	}
+	var gatewayProxies v1alpha1.GatewayProxyList
+	if err := r.List(ctx, &gatewayProxies); err != nil {
+		r.Log.Error(err, "failed to list GatewayProxies for publish Service", "service", utils.NamespacedName(svc))
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range gatewayProxies.Items {
+		if gatewayProxyPublishesService(&gatewayProxies.Items[i], svc) {
+			requests = append(requests, r.listApisixRouteForGatewayProxy(ctx, &gatewayProxies.Items[i])...)
+		}
+	}
+	return pkgutils.DedupComparable(requests)
 }
 
 func (r *ApisixRouteReconciler) listApisixRouteForApisixUpstream(ctx context.Context, object client.Object) (requests []reconcile.Request) {
