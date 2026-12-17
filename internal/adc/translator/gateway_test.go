@@ -341,3 +341,28 @@ func TestTranslateSecret_MultipleCertificateRefsPerRefKind(t *testing.T) {
 	require.Len(t, sslObjs, 1, "only the Secret certificateRef should be programmed")
 	assert.Equal(t, "server-cert-data", sslObjs[0].Certificates[0].Certificate)
 }
+
+func TestTranslateSecret_MultipleCertificateRefsErrorNamesFailingRef(t *testing.T) {
+	// When a later certificateRef points to a Secret without data, the error
+	// must name that ref, not the first one in the list.
+	tr := &Translator{Log: logr.Discard()}
+	gateway := newTLSGateway(nil)
+	gateway.Spec.Listeners[0].TLS.CertificateRefs = []gatewayv1.SecretObjectReference{
+		{
+			Kind: ptr.To(gatewayv1.Kind("Secret")),
+			Name: gatewayv1.ObjectName("server-cert"),
+		},
+		{
+			Kind:      ptr.To(gatewayv1.Kind("Secret")),
+			Namespace: ptr.To(gatewayv1.Namespace("other")),
+			Name:      gatewayv1.ObjectName("empty-cert"),
+		},
+	}
+	tctx := newTranslateContextWithTLS()
+	tctx.Secrets[types.NamespacedName{Namespace: "other", Name: "empty-cert"}] = &corev1.Secret{}
+
+	_, err := tr.translateSecret(tctx, gateway.Spec.Listeners[0], gateway)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "other/empty-cert")
+	assert.NotContains(t, err.Error(), "server-cert")
+}
