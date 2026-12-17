@@ -23,8 +23,10 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/apache/apisix-ingress-controller/api/v1alpha1"
 	"github.com/apache/apisix-ingress-controller/internal/controller/label"
@@ -92,4 +94,93 @@ func TestTranslateConsumerV1alpha1_GivesEveryCredentialAStableID(t *testing.T) {
 	require.Len(t, ids, 2)
 	require.NotEqual(t, ids[0], ids[1])
 	require.Equal(t, ids, translate())
+}
+
+// TestTranslateConsumerV1alpha1_RejectsInvalidConfig covers configs the translator cannot
+// turn into ADC config. They must fail the translation, so the admission webhook rejects
+// the Consumer, instead of being dropped while the rest of it is applied.
+func TestTranslateConsumerV1alpha1_RejectsInvalidConfig(t *testing.T) {
+	cases := []struct {
+		name    string
+		spec    v1alpha1.ConsumerSpec
+		errText string
+	}{
+		{
+			name: "credential config is not an object",
+			spec: v1alpha1.ConsumerSpec{
+				Credentials: []v1alpha1.Credential{
+					{Name: "key", Type: "key-auth", Config: apiextensionsv1.JSON{Raw: []byte(`["not-an-object"]`)}},
+				},
+			},
+			errText: `failed to unmarshal config of credential "key" in Consumer default/demo`,
+		},
+		{
+			name: "credential config is null",
+			spec: v1alpha1.ConsumerSpec{
+				Credentials: []v1alpha1.Credential{
+					{Name: "key", Type: "key-auth", Config: apiextensionsv1.JSON{Raw: []byte(`null`)}},
+				},
+			},
+			errText: `config of credential "key" in Consumer default/demo must be a JSON object`,
+		},
+		{
+			name: "credential has neither config nor secretRef",
+			spec: v1alpha1.ConsumerSpec{
+				Credentials: []v1alpha1.Credential{
+					{Name: "key", Type: "key-auth"},
+				},
+			},
+			errText: `credential "key" in Consumer default/demo must set config or secretRef`,
+		},
+		{
+			name: "plugin config is not an object",
+			spec: v1alpha1.ConsumerSpec{
+				Plugins: []v1alpha1.Plugin{
+					{Name: "limit-count", Config: apiextensionsv1.JSON{Raw: []byte(`["not-an-object"]`)}},
+				},
+			},
+			errText: `failed to render plugin "limit-count" in Consumer default/demo`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			translator := NewTranslator(logr.Discard(), "")
+			consumer := &v1alpha1.Consumer{
+				ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+				Spec:       tc.spec,
+			}
+
+			result, err := translator.TranslateConsumerV1alpha1(provider.NewDefaultTranslateContext(context.Background()), consumer)
+			require.ErrorContains(t, err, tc.errText)
+			require.Nil(t, result)
+		})
+	}
+}
+
+// TestTranslateConsumerV1alpha1_SkipsCredentialWithMissingSecret pins the behavior for a
+// secretRef whose Secret does not exist yet: the webhook only warns about it, so the
+// Consumer can be applied before its Secret, and the translator skips the credential.
+func TestTranslateConsumerV1alpha1_SkipsCredentialWithMissingSecret(t *testing.T) {
+	translator := NewTranslator(logr.Discard(), "")
+	tctx := provider.NewDefaultTranslateContext(context.Background())
+	tctx.Secrets[types.NamespacedName{Namespace: "default", Name: "present"}] = &corev1.Secret{
+		Data: map[string][]byte{"key": []byte("k")},
+	}
+	consumer := &v1alpha1.Consumer{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+		Spec: v1alpha1.ConsumerSpec{
+			Credentials: []v1alpha1.Credential{
+				{Name: "missing", Type: "key-auth", SecretRef: &v1alpha1.SecretReference{Name: "missing"}},
+				{Name: "present", Type: "key-auth", SecretRef: &v1alpha1.SecretReference{Name: "present"}},
+			},
+		},
+	}
+
+	result, err := translator.TranslateConsumerV1alpha1(tctx, consumer)
+	require.NoError(t, err)
+	require.Len(t, result.Consumers, 1)
+	require.Len(t, result.Consumers[0].Credentials, 1)
+	require.Equal(t, "present", result.Consumers[0].Credentials[0].Name)
+	require.Equal(t, "k", result.Consumers[0].Credentials[0].Config["key"])
 }

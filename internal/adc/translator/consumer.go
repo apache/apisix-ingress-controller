@@ -55,6 +55,8 @@ func (t *Translator) TranslateConsumerV1alpha1(tctx *provider.TranslateContext, 
 				Namespace: ns,
 				Name:      credentialSpec.SecretRef.Name,
 			}]
+			// A missing Secret only warns at admission so a Consumer can be applied
+			// before its Secret; skip the credential until the Secret exists.
 			if secret == nil {
 				continue
 			}
@@ -64,13 +66,18 @@ func (t *Translator) TranslateConsumerV1alpha1(tctx *provider.TranslateContext, 
 			}
 			credential.Config = authConfig
 		} else {
+			if len(credentialSpec.Config.Raw) == 0 {
+				return nil, fmt.Errorf("credential %q in Consumer %s/%s must set config or secretRef",
+					credentialSpec.Name, consumerV.Namespace, consumerV.Name)
+			}
 			authConfig := make(map[string]any)
 			if err := json.Unmarshal(credentialSpec.Config.Raw, &authConfig); err != nil {
-				t.Log.Error(err, "failed to unmarshal credential config",
-					"consumer", consumerV.Namespace+"/"+consumerV.Name,
-					"credential", credentialSpec.Name,
-					"type", credentialSpec.Type)
-				continue
+				return nil, fmt.Errorf("failed to unmarshal config of credential %q in Consumer %s/%s: %w",
+					credentialSpec.Name, consumerV.Namespace, consumerV.Name, err)
+			}
+			if authConfig == nil {
+				return nil, fmt.Errorf("config of credential %q in Consumer %s/%s must be a JSON object",
+					credentialSpec.Name, consumerV.Namespace, consumerV.Name)
 			}
 			credential.Config = authConfig
 		}
@@ -82,10 +89,8 @@ func (t *Translator) TranslateConsumerV1alpha1(tctx *provider.TranslateContext, 
 	for _, plugin := range consumerV.Spec.Plugins {
 		pluginConfig, err := renderPluginConfig(plugin, consumerV.Namespace, tctx.Secrets)
 		if err != nil {
-			t.Log.Error(err, "failed to render plugin config",
-				"consumer", consumerV.Namespace+"/"+consumerV.Name,
-				"plugin", plugin.Name)
-			continue
+			return nil, fmt.Errorf("failed to render plugin %q in Consumer %s/%s: %w",
+				plugin.Name, consumerV.Namespace, consumerV.Name, err)
 		}
 		plugins[plugin.Name] = pluginConfig
 	}
