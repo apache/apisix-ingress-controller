@@ -384,15 +384,21 @@ func TestApplyResourceFailuresWritesNewFailuresAndClearsResolvedOnes(t *testing.
 	d := &apisixProvider{
 		log:     logr.Discard(),
 		updater: updater,
-		resourceFailures: map[types.NamespacedNameKind][]string{
-			{Kind: types.KindApisixRoute, Namespace: "ns", Name: "resolved"}:  {"used to fail"},
-			{Kind: types.KindApisixRoute, Namespace: "ns", Name: "still-bad"}: {"still failing"},
+		resourceFailures: map[string]map[types.NamespacedNameKind][]string{
+			"GatewayProxy/ns/gp": {
+				{Kind: types.KindApisixRoute, Namespace: "ns", Name: "resolved"}:  {"used to fail"},
+				{Kind: types.KindApisixRoute, Namespace: "ns", Name: "still-bad"}: {"still failing"},
+			},
 		},
 	}
 
-	newFailures := map[types.NamespacedNameKind][]string{
-		{Kind: types.KindApisixRoute, Namespace: "ns", Name: "still-bad"}: {"still failing"},
-		{Kind: types.KindApisixRoute, Namespace: "ns", Name: "newly-bad"}: {"new failure"},
+	newFailures := map[string]map[types.NamespacedNameKind][]string{
+		"GatewayProxy/ns/gp": {
+			{Kind: types.KindApisixRoute, Namespace: "ns", Name: "still-bad"}: {"still failing"},
+		},
+		"GatewayProxy/ns/other": {
+			{Kind: types.KindApisixRoute, Namespace: "ns", Name: "newly-bad"}: {"new failure"},
+		},
 	}
 
 	d.applyResourceFailures(newFailures)
@@ -423,7 +429,7 @@ func TestApplyResourceFailuresWritesNewFailuresAndClearsResolvedOnes(t *testing.
 		t.Errorf("expected exactly 3 writes (resolved, still-bad, newly-bad), got %v", byName)
 	}
 
-	if len(d.resourceFailures) != 2 {
+	if len(mergeResourceFailures(d.resourceFailures)) != 2 {
 		t.Errorf("d.resourceFailures should be replaced with newFailures, got %v", d.resourceFailures)
 	}
 }

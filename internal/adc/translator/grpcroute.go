@@ -32,6 +32,7 @@ import (
 	"github.com/apache/apisix-ingress-controller/internal/provider"
 	sslutils "github.com/apache/apisix-ingress-controller/internal/ssl"
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 func (t *Translator) fillPluginsFromGRPCRouteFilters(
@@ -41,6 +42,11 @@ func (t *Translator) fillPluginsFromGRPCRouteFilters(
 	tctx *provider.TranslateContext,
 ) error {
 	for _, filter := range filters {
+		if filter.Type != gatewayv1.GRPCRouteFilterExtensionRef {
+			if err := utils.FilterSecretRefError(string(filter.Type), filter); err != nil {
+				return err
+			}
+		}
 		switch filter.Type {
 		case gatewayv1.GRPCRouteFilterRequestHeaderModifier:
 			t.fillPluginFromHTTPRequestHeaderFilter(plugins, filter.RequestHeaderModifier)
@@ -174,7 +180,7 @@ func (t *Translator) TranslateGRPCRoute(tctx *provider.TranslateContext, grpcRou
 		service := adctypes.NewDefaultService()
 		service.Labels = labels
 
-		service.Name = adctypes.ComposeGRPCServiceNameWithRule(grpcRoute.Namespace, grpcRoute.Name, fmt.Sprintf("%d", ruleIndex))
+		service.Name = adctypes.ComposeGRPCServiceNameWithRule(internaltypes.KindGRPCRoute, grpcRoute.Namespace, grpcRoute.Name, fmt.Sprintf("%d", ruleIndex))
 		service.ID = id.GenID(service.Name)
 		service.Hosts = hosts
 
@@ -311,7 +317,7 @@ func (t *Translator) TranslateGRPCRoute(tctx *provider.TranslateContext, grpcRou
 				return nil, err
 			}
 
-			name := adctypes.ComposeRouteName(grpcRoute.Namespace, grpcRoute.Name, fmt.Sprintf("%d-%d", ruleIndex, j))
+			name := adctypes.ComposeRouteName(internaltypes.KindGRPCRoute, grpcRoute.Namespace, grpcRoute.Name, fmt.Sprintf("%d-%d", ruleIndex, j))
 			route.Name = name
 			route.ID = id.GenID(name)
 			route.Labels = labels

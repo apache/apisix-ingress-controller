@@ -114,3 +114,39 @@ func TestGRPCRouteCustomValidator_NoWarningsWhenServiceExists(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, warnings)
 }
+
+func TestGRPCRouteCustomValidator_WarnsForSecretRefFilter(t *testing.T) {
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: "default"}}
+	validator := buildGRPCRouteValidator(t, service)
+
+	route := &gatewayv1.GRPCRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
+		Spec: gatewayv1.GRPCRouteSpec{
+			CommonRouteSpec: gatewayv1.CommonRouteSpec{
+				ParentRefs: []gatewayv1.ParentReference{{
+					Name: gatewayv1.ObjectName("test-gateway"),
+				}},
+			},
+			Rules: []gatewayv1.GRPCRouteRule{{
+				BackendRefs: []gatewayv1.GRPCBackendRef{{
+					BackendRef: gatewayv1.BackendRef{
+						BackendObjectReference: gatewayv1.BackendObjectReference{
+							Name: gatewayv1.ObjectName("backend"),
+						},
+					},
+				}},
+				Filters: []gatewayv1.GRPCRouteFilter{{
+					Type: gatewayv1.GRPCRouteFilterRequestHeaderModifier,
+					RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+						Add: []gatewayv1.HTTPHeader{{Name: "X-Key", Value: "$secret://vault/1/key"}},
+					},
+				}},
+			}},
+		},
+	}
+
+	warnings, err := validator.ValidateCreate(context.Background(), route)
+	require.NoError(t, err)
+	require.Len(t, warnings, 1)
+	assert.Equal(t, "RequestHeaderModifier filter must not hold a $secret:// or $env:// reference; the rule will return HTTP 500", warnings[0])
+}

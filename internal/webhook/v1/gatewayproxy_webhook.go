@@ -17,8 +17,8 @@ package v1
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	v1alpha1 "github.com/apache/apisix-ingress-controller/api/v1alpha1"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 	"github.com/apache/apisix-ingress-controller/internal/webhook/v1/reference"
 )
 
@@ -64,11 +65,12 @@ func (v *GatewayProxyCustomValidator) ValidateCreate(ctx context.Context, obj ru
 	gatewayProxyLog.Info("Validation for GatewayProxy upon creation", "name", gp.GetName(), "namespace", gp.GetNamespace())
 
 	warnings := v.collectWarnings(ctx, gp)
-	if err := v.validateGatewayProxyConflict(ctx, gp); err != nil {
+	conflicts, err := v.validateGatewayProxyConflict(ctx, gp, nil)
+	if err != nil {
 		return nil, err
 	}
 
-	return warnings, nil
+	return append(warnings, conflicts...), nil
 }
 
 func (v *GatewayProxyCustomValidator) ValidateUpdate(ctx context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
@@ -78,12 +80,15 @@ func (v *GatewayProxyCustomValidator) ValidateUpdate(ctx context.Context, oldObj
 	}
 	gatewayProxyLog.Info("Validation for GatewayProxy upon update", "name", gp.GetName(), "namespace", gp.GetNamespace())
 
+	old, _ := oldObj.(*v1alpha1.GatewayProxy)
+
 	warnings := v.collectWarnings(ctx, gp)
-	if err := v.validateGatewayProxyConflict(ctx, gp); err != nil {
+	conflicts, err := v.validateGatewayProxyConflict(ctx, gp, old)
+	if err != nil {
 		return nil, err
 	}
 
-	return warnings, nil
+	return append(warnings, conflicts...), nil
 }
 
 func (v *GatewayProxyCustomValidator) ValidateDelete(context.Context, runtime.Object) (admission.Warnings, error) {
@@ -122,125 +127,44 @@ func (v *GatewayProxyCustomValidator) collectWarnings(ctx context.Context, gp *v
 	return warnings
 }
 
-func (v *GatewayProxyCustomValidator) validateGatewayProxyConflict(ctx context.Context, gp *v1alpha1.GatewayProxy) error {
-	current := buildGatewayProxyConfig(gp)
-	if !current.readyForConflict() {
-		return nil
+// validateGatewayProxyConflict rejects a GatewayProxy that shares a control plane target
+// with another GatewayProxy. Targets the old object already shared with it are only reported
+// as a warning, so unrelated edits and re-applies of existing objects are not blocked.
+func (v *GatewayProxyCustomValidator) validateGatewayProxyConflict(ctx context.Context, gp, old *v1alpha1.GatewayProxy) (admission.Warnings, error) {
+	targets := utils.GatewayProxyTargets(gp)
+	if len(targets) == 0 {
+		return nil, nil
 	}
+	oldTargets := utils.GatewayProxyTargets(old)
 
 	var list v1alpha1.GatewayProxyList
 	if err := v.Client.List(ctx, &list); err != nil {
 		gatewayProxyLog.Error(err, "failed to list GatewayProxy objects for conflict detection")
-		return fmt.Errorf("failed to list existing GatewayProxy resources: %w", err)
+		return nil, fmt.Errorf("failed to list existing GatewayProxy resources: %w", err)
 	}
 
+	var warnings admission.Warnings
 	for _, other := range list.Items {
 		if other.GetNamespace() == gp.GetNamespace() && other.GetName() == gp.GetName() {
-			// skip self
 			continue
 		}
-		otherConfig := buildGatewayProxyConfig(&other)
-		if !otherConfig.readyForConflict() {
+		otherTargets := utils.GatewayProxyTargets(&other)
+		shared := utils.SharedGatewayProxyTargets(targets, otherTargets)
+		if len(shared) == 0 {
 			continue
 		}
-		if !current.sharesAdminKeyWith(otherConfig) {
+		msg := fmt.Sprintf("gateway proxy configuration conflict: GatewayProxy %s/%s and %s/%s both target [%s]; "+
+			"only one of them is synced while they share a target",
+			gp.GetNamespace(), gp.GetName(),
+			other.GetNamespace(), other.GetName(),
+			strings.Join(shared, ", "),
+		)
+		oldShared := utils.SharedGatewayProxyTargets(oldTargets, otherTargets)
+		if len(utils.SharedGatewayProxyTargets(shared, oldShared)) == len(shared) {
+			warnings = append(warnings, msg)
 			continue
 		}
-		if current.serviceKey != "" && current.serviceKey == otherConfig.serviceKey {
-			return fmt.Errorf("gateway proxy configuration conflict: GatewayProxy %s/%s and %s/%s both target %s while sharing %s",
-				gp.GetNamespace(), gp.GetName(),
-				other.GetNamespace(), other.GetName(),
-				current.serviceDescription,
-				current.adminKeyDetail(),
-			)
-		}
-		if len(current.endpoints) > 0 && len(otherConfig.endpoints) > 0 {
-			if overlap := current.endpointOverlap(otherConfig); len(overlap) > 0 {
-				return fmt.Errorf("gateway proxy configuration conflict: GatewayProxy %s/%s and %s/%s both target control plane endpoints [%s] while sharing %s",
-					gp.GetNamespace(), gp.GetName(),
-					other.GetNamespace(), other.GetName(),
-					strings.Join(overlap, ", "),
-					current.adminKeyDetail(),
-				)
-			}
-		}
+		return nil, errors.New(msg)
 	}
-
-	return nil
-}
-
-type gatewayProxyConfig struct {
-	inlineAdminKey     string
-	secretKey          string
-	serviceKey         string
-	serviceDescription string
-	endpoints          map[string]struct{}
-}
-
-func buildGatewayProxyConfig(gp *v1alpha1.GatewayProxy) gatewayProxyConfig {
-	var cfg gatewayProxyConfig
-
-	if gp == nil || gp.Spec.Provider == nil || gp.Spec.Provider.Type != v1alpha1.ProviderTypeControlPlane || gp.Spec.Provider.ControlPlane == nil {
-		return cfg
-	}
-
-	cp := gp.Spec.Provider.ControlPlane
-
-	if cp.Auth.AdminKey != nil {
-		if value := strings.TrimSpace(cp.Auth.AdminKey.Value); value != "" {
-			cfg.inlineAdminKey = value
-		} else if cp.Auth.AdminKey.ValueFrom != nil && cp.Auth.AdminKey.ValueFrom.SecretKeyRef != nil {
-			ref := cp.Auth.AdminKey.ValueFrom.SecretKeyRef
-			cfg.secretKey = fmt.Sprintf("%s/%s:%s", gp.GetNamespace(), ref.Name, ref.Key)
-		}
-	}
-
-	if cp.Service != nil && cp.Service.Name != "" {
-		cfg.serviceKey = fmt.Sprintf("service:%s/%s:%d", gp.GetNamespace(), cp.Service.Name, cp.Service.Port)
-		cfg.serviceDescription = fmt.Sprintf("Service %s/%s port %d", gp.GetNamespace(), cp.Service.Name, cp.Service.Port)
-	}
-
-	if len(cp.Endpoints) > 0 {
-		cfg.endpoints = make(map[string]struct{}, len(cp.Endpoints))
-		for _, endpoint := range cp.Endpoints {
-			cfg.endpoints[endpoint] = struct{}{}
-		}
-	}
-
-	return cfg
-}
-
-func (c gatewayProxyConfig) adminKeyDetail() string {
-	if c.secretKey != "" {
-		return fmt.Sprintf("AdminKey secret %s", c.secretKey)
-	}
-	return "the same inline AdminKey value"
-}
-
-func (c gatewayProxyConfig) sharesAdminKeyWith(other gatewayProxyConfig) bool {
-	if c.inlineAdminKey != "" && other.inlineAdminKey != "" {
-		return c.inlineAdminKey == other.inlineAdminKey
-	}
-	if c.secretKey != "" && other.secretKey != "" {
-		return c.secretKey == other.secretKey
-	}
-	return false
-}
-
-func (c gatewayProxyConfig) readyForConflict() bool {
-	if c.inlineAdminKey == "" && c.secretKey == "" {
-		return false
-	}
-	return c.serviceKey != "" || len(c.endpoints) > 0
-}
-
-func (c gatewayProxyConfig) endpointOverlap(other gatewayProxyConfig) []string {
-	var overlap []string
-	for endpoint := range c.endpoints {
-		if _, ok := other.endpoints[endpoint]; ok {
-			overlap = append(overlap, endpoint)
-		}
-	}
-	sort.Strings(overlap)
-	return overlap
+	return warnings, nil
 }

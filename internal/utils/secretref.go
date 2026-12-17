@@ -15,22 +15,35 @@
 // specific language governing permissions and limitations
 // under the License.
 
-package id
+package utils
 
 import (
+	"encoding/json"
 	"fmt"
-	"hash/crc32"
-
-	"github.com/apache/apisix-ingress-controller/pkg/utils"
+	"strings"
 )
 
-// GenID generates an ID according to the raw material.
-func GenID(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	p := utils.String2Byte(raw)
+// HasSecretRef reports whether s holds a $secret:// or $env:// reference,
+// which APISIX resolves inside plugin configuration.
+func HasSecretRef(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "$secret://") || strings.Contains(s, "$env://")
+}
 
-	res := crc32.ChecksumIEEE(p)
-	return fmt.Sprintf("%x", res)
+// ObjectHasSecretRef reports whether any string in v holds a secret reference.
+func ObjectHasSecretRef(v any) bool {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return true
+	}
+	return HasSecretRef(string(data))
+}
+
+// FilterSecretRefError returns an error when a route filter holds a secret
+// reference.
+func FilterSecretRefError(filterType string, filter any) error {
+	if !ObjectHasSecretRef(filter) {
+		return nil
+	}
+	return fmt.Errorf("%s filter must not hold a $secret:// or $env:// reference", filterType)
 }

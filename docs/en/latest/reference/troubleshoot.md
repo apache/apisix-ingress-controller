@@ -89,6 +89,28 @@ Events:
 
 Each unreachable or rejecting instance is reported as its own `Warning` event, so instances failing for different reasons, or at different times, don't get folded into one message.
 
+## GatewayProxy Is Not Synchronized Because of a Target Conflict
+
+Each synchronization replaces everything the Ingress Controller manages on the control plane a `GatewayProxy` points to. If several `GatewayProxy` resources point to the same control plane, they would keep deleting each other's configuration, so the Ingress Controller only synchronizes one of them:
+
+- A `GatewayProxy` referenced by a Gateway or an IngressClass takes precedence over one that is no longer referenced.
+- Otherwise, the earliest created `GatewayProxy` is synchronized, with its namespace and name as the tie-breaker.
+
+The others are not synchronized until the conflict is gone, for example because the synchronized `GatewayProxy` is deleted or points to another control plane. They report the conflict in the `DataPlaneAvailable` condition:
+
+```yaml
+status:
+  conditions:
+  - type: DataPlaneAvailable
+    status: "False"
+    reason: TargetConflict
+    message: "[Service apisix/apisix-admin:9180] already synced by GatewayProxy default/apisix-config; this GatewayProxy is not synced while it shares a target with it"
+```
+
+Two `GatewayProxy` resources share a target when they reference the same Service and port, or list the same endpoint. Endpoints with different path prefixes, such as `https://admin.example.com/prod` and `https://admin.example.com/staging`, are different targets. An endpoint without a path prefix whose host is a Service DNS name in the default cluster domain, such as `http://apisix-admin.apisix.svc:9180` or `http://apisix-admin.apisix.svc.cluster.local:9180`, is the same target as a reference to that Service. The admission webhook rejects creating a `GatewayProxy` that shares a target with an existing one, as well as updates that introduce such a conflict.
+
+To resolve the conflict, point every Gateway and IngressClass that should share the control plane to a single `GatewayProxy`.
+
 ## Gateway API Routes Return 404
 
 Gateway API HTTPRoute or GRPCRoute resources may return `404` when the Gateway listener ports do not match the ports that APISIX actually listens on.

@@ -29,7 +29,8 @@ KIND_NAME ?= apisix-ingress-cluster
 CLOUD_PROVIDER_KIND_VERSION ?= v0.6.0
 CLOUD_PROVIDER_KIND_PID ?= /tmp/cloud-provider-kind.pid
 
-ADC_VERSION ?= 0.31.0
+ADC_VERSION ?= 0.33.1
+export ADC_IMAGE ?= ghcr.io/api7/adc:$(ADC_VERSION)
 
 DIR := $(shell pwd)
 
@@ -77,21 +78,21 @@ CONFORMANCE_MODE ?= default
 CONFORMANCE_DATAPLANE_VERSION ?= 3.19.0-debian
 # What the run deploys and what the report declares, following the checked-out
 # state: a release tag pulls the published images for that release, anything
-# else uses the dev images. Upstream rejects a floating name as the version, so
-# a dev run declares the commit instead.
+# else uses the dev images. ADC is always the pinned ADC_VERSION. Upstream
+# rejects a floating name as the version, so a dev run declares the commit
+# instead.
 CONFORMANCE_IMAGE_TAG ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
 override CONFORMANCE_IMAGE_TAG := $(or $(strip $(CONFORMANCE_IMAGE_TAG)),dev)
 ifeq ($(CONFORMANCE_IMAGE_TAG),dev)
 CONFORMANCE_VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 CONFORMANCE_INGRESS_IMAGE ?= apache/apisix-ingress-controller:dev
-CONFORMANCE_ADC_IMAGE ?= ghcr.io/api7/adc:dev
 CONFORMANCE_DATAPLANE_IMAGE ?= apache/apisix:dev
 else
 CONFORMANCE_VERSION ?= $(CONFORMANCE_IMAGE_TAG)
 CONFORMANCE_INGRESS_IMAGE ?= apache/apisix-ingress-controller:$(CONFORMANCE_IMAGE_TAG)
-CONFORMANCE_ADC_IMAGE ?= ghcr.io/api7/adc:$(ADC_VERSION)
 CONFORMANCE_DATAPLANE_IMAGE ?= apache/apisix:$(CONFORMANCE_DATAPLANE_VERSION)
 endif
+CONFORMANCE_ADC_IMAGE ?= $(ADC_IMAGE)
 CONFORMANCE_TEST_REPORT_OUTPUT ?= $(DIR)/$(CONFORMANCE_CHANNEL)-$(CONFORMANCE_VERSION)-$(CONFORMANCE_MODE)-report.yaml
 
 TEST_EXCLUDES ?= /e2e /conformance /benchmark
@@ -213,7 +214,7 @@ conformance-images: ## Print the images the conformance run deploys.
 	@echo $(CONFORMANCE_DATAPLANE_IMAGE)
 
 .PHONY: benchmark-test
-benchmark-test:
+benchmark-test: adc
 	go test -v ./test/benchmark -test.timeout=$(TEST_TIMEOUT) -v -ginkgo.v
 
 .PHONY: lint
@@ -274,9 +275,8 @@ kind-load-ingress-image:
 
 .PHONY: kind-load-adc-image
 kind-load-adc-image:
-	@docker pull ghcr.io/api7/adc:$(ADC_VERSION)
-	@docker tag ghcr.io/api7/adc:$(ADC_VERSION) ghcr.io/api7/adc:dev
-	$(call kind-load-image,ghcr.io/api7/adc:dev)
+	@docker pull $(ADC_IMAGE)
+	$(call kind-load-image,$(ADC_IMAGE))
 
 .PHONY: pull-infra-images
 pull-infra-images:
@@ -413,7 +413,10 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
-ADC_BIN ?= $(LOCALBIN)/adc
+ifneq ($(ADC_VERSION),dev)
+ADC_BIN ?= $(LOCALBIN)/adc-$(ADC_VERSION)
+endif
+export ADC_BIN
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.4.2
@@ -448,12 +451,14 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 
 .PHONY: adc
 adc: $(ADC_BIN) ## Download adc locally if necessary.
-$(ADC_BIN):
 ifeq ($(ADC_VERSION),dev)
 	@echo "ADC_VERSION=dev, skip download"
 else
+$(ADC_BIN): | $(LOCALBIN)
+	tmp=$$(mktemp -d) && \
 	curl -sSfL https://github.com/api7/adc/releases/download/v${ADC_VERSION}/adc_${ADC_VERSION}_${GOOS}_${GOARCH}.tar.gz \
-		| tar -xz -C $(LOCALBIN)
+		| tar -xz -C $$tmp && \
+	mv $$tmp/adc $@ && rm -rf $$tmp
 endif
 
 gofmt: ## Apply go fmt

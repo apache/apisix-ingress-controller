@@ -24,9 +24,10 @@ import (
 )
 
 func TestGenID(t *testing.T) {
-	hash := GenID("")
-	assert.Len(t, hash, 0)
+	assert.Empty(t, GenID(""))
 
 	assert.Equal(t, GenID("111"), GenID("111"))
 	assert.NotEqual(t, GenID("112"), GenID("111"))
+	assert.Len(t, GenID("111"), 32)
+	assert.Regexp(t, `^[0-9a-f]+$`, GenID("111"))
 }
