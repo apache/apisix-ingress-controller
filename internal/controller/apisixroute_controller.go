@@ -203,10 +203,11 @@ func (r *ApisixRouteReconciler) setLoadBalancerStatus(ctx context.Context, tctx 
 		r.Log.Error(err, "failed to resolve the gateway addresses", "apisixroute", utils.NamespacedName(ar))
 		return
 	}
-	var ingress []apiv2.ApisixRouteLoadBalancerIngress
-	if len(addresses) > 0 {
-		ingress = make([]apiv2.ApisixRouteLoadBalancerIngress, 0, len(addresses))
+	if len(addresses) == 0 {
+		ar.Status.LoadBalancer.Ingress = nil
+		return
 	}
+	ingress := make([]apiv2.ApisixRouteLoadBalancerIngress, 0, len(addresses))
 	for _, addr := range addresses {
 		ingress = append(ingress, apiv2.ApisixRouteLoadBalancerIngress{IP: addr.IP, Hostname: addr.Hostname})
 	}
