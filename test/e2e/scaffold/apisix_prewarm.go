@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/gruntwork-io/terratest/modules/k8s"
+	"github.com/gruntwork-io/terratest/modules/testing"
 	. "github.com/onsi/ginkgo/v2" //nolint:staticcheck
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -148,47 +149,51 @@ func provisionAPISIXEnv(fw *framework.Framework, opts Options) *pooledEnv {
 }
 
 func provisionDataplane(t *bgTestingT, env *pooledEnv, _ Options) (*corev1.Service, error) {
-	serviceName := framework.ProviderType
-	configProvider := framework.ConfigProviderTypeYaml
+	return DeployDataplaneE(t, env.kubectlOptions, APISIXDeployOptions{
+		Namespace:              env.namespace,
+		AdminKey:               env.adminKey,
+		ServiceHTTPPort:        9080,
+		ServiceHTTPSPort:       9443,
+		ServiceHTTPSTargetPort: 9443,
+	})
+}
+
+// DeployDataplaneE deploys APISIX, plus etcd when the provider needs it, into the
+// namespace of kubectlOpts and waits for it to be ready. It reports failures as
+// errors instead of assertions, so it is safe to call from a goroutine.
+func DeployDataplaneE(t testing.TestingT, kubectlOpts *k8s.KubectlOptions, opts APISIXDeployOptions) (*corev1.Service, error) {
+	opts.ServiceName = framework.ProviderType
+	opts.Replicas = ptr.To(1)
+	opts.ConfigProvider = framework.ConfigProviderTypeYaml
 	if framework.ProviderType == framework.ProviderTypeAPISIX {
-		configProvider = framework.ConfigProviderTypeEtcd
+		opts.ConfigProvider = framework.ConfigProviderTypeEtcd
 	}
 
-	if configProvider == framework.ConfigProviderTypeEtcd {
-		if err := k8s.KubectlApplyFromStringE(t, env.kubectlOptions, framework.EtcdSpec); err != nil {
+	if opts.ConfigProvider == framework.ConfigProviderTypeEtcd {
+		if err := k8s.KubectlApplyFromStringE(t, kubectlOpts, framework.EtcdSpec); err != nil {
 			return nil, fmt.Errorf("applying etcd: %w", err)
 		}
-		if err := framework.WaitPodsAvailable(t, env.kubectlOptions, metav1.ListOptions{
+		if err := framework.WaitPodsAvailable(t, kubectlOpts, metav1.ListOptions{
 			LabelSelector: "app=etcd",
 		}); err != nil {
 			return nil, fmt.Errorf("waiting for etcd pod: %w", err)
 		}
 	}
 
-	deployOpts := APISIXDeployOptions{
-		Namespace:              env.namespace,
-		AdminKey:               env.adminKey,
-		ServiceName:            serviceName,
-		ServiceHTTPPort:        9080,
-		ServiceHTTPSPort:       9443,
-		ServiceHTTPSTargetPort: 9443,
-		ConfigProvider:         configProvider,
-		Replicas:               ptr.To(1),
-	}
 	buf := bytes.NewBuffer(nil)
-	if err := framework.APISIXStandaloneTpl.Execute(buf, &deployOpts); err != nil {
+	if err := framework.APISIXStandaloneTpl.Execute(buf, &opts); err != nil {
 		return nil, fmt.Errorf("rendering apisix template: %w", err)
 	}
-	if err := k8s.KubectlApplyFromStringE(t, env.kubectlOptions, buf.String()); err != nil {
+	if err := k8s.KubectlApplyFromStringE(t, kubectlOpts, buf.String()); err != nil {
 		return nil, fmt.Errorf("applying apisix: %w", err)
 	}
-	if err := framework.WaitPodsAvailable(t, env.kubectlOptions, metav1.ListOptions{
+	if err := framework.WaitPodsAvailable(t, kubectlOpts, metav1.ListOptions{
 		LabelSelector: "app.kubernetes.io/name=apisix",
 	}); err != nil {
 		return nil, fmt.Errorf("waiting for apisix pod: %w", err)
 	}
 
-	svc, err := k8s.GetServiceE(t, env.kubectlOptions, serviceName)
+	svc, err := k8s.GetServiceE(t, kubectlOpts, opts.ServiceName)
 	if err != nil {
 		return nil, fmt.Errorf("getting dataplane service: %w", err)
 	}

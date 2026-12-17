@@ -115,6 +115,27 @@ that capability.
    report can read `Failed: 0` while `make conformance-test` exited non-zero;
    the exit status is what to trust.
 
+## Data planes
+
+The controller does not deploy data planes: a Gateway names the APISIX instance it
+belongs to through a `GatewayProxy`, referenced from
+`spec.infrastructure.parametersRef`. The suite creates Gateways without one and
+expects them to be independent of each other, so the test setup deploys an APISIX
+instance and a `GatewayProxy` for each Gateway and binds them, the way a user would
+for Gateways that must be isolated. The data plane Service exposes the Gateway's
+listener ports and forwards the TLS one according to the listener:
+
+| Listener | APISIX port |
+| --- | --- |
+| `HTTP` | 9080 |
+| `HTTPS` | 9443 |
+| `TLS`, `Terminate` | 9110 |
+| `TLS`, `Passthrough` | 9120 |
+
+Each data plane lives in its own `conformance-dataplane-<gateway uid>` namespace,
+which is removed together with the Gateway. Gateways that share one APISIX instance
+are not covered by this suite.
+
 ## Coverage and remaining skips
 
 The default profiles are `GATEWAY-HTTP`, `GATEWAY-GRPC`, and `GATEWAY-TLS`.
@@ -124,11 +145,7 @@ suite; those skips are separate from the explicit exclusions below.
 
 | Test | Level | Remaining constraint |
 | --- | --- | --- |
-| `HTTPRouteHTTPSListener` | Core | The suite generates a certificate with a bare `*` SAN. The translator excludes that SAN, and port 443 in this deployment is assigned to stream TLS passthrough rather than HTTP TLS termination. |
-| `HTTPRouteMultipleGateways` | Core | Both Gateways share an address and listener, but the test requires their dedicated `/` routes to reach different backends independently. Separate data plane listeners or addresses are needed. |
-| `TLSRouteHostnameIntersection` | Core | Gateways share the same stream listener and SNI routing table. A wildcard accepted by one Gateway can also answer traffic sent to another Gateway's identical address. |
-| `HTTPRouteRedirectPortAndScheme` | Extended | Uses HTTP TLS termination, with the same certificate and port constraints as `HTTPRouteHTTPSListener`. |
-| `TLSRouteTerminateSimpleSameNamespace` | Extended, provisional | Requires a terminating stream listener on the selected port, while this deployment exposes passthrough on port 443. |
+| `HTTPRouteRedirectPortAndScheme` | Extended | A `RequestRedirect` filter that sets neither `scheme` nor `port` has to keep the listener's port in the `Location` header. The translator leaves it out, which fails for the listener on port 8080. |
 
 The invalid-backend Core tests for unknown kinds, missing Services, and denied
 cross-namespace references are enabled. They check both `ResolvedRefs=False`
