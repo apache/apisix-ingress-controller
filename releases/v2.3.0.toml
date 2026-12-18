@@ -311,6 +311,8 @@ on that resource.
 * refactor: let adc client independent of external state [#2865](https://github.com/apache/apisix-ingress-controller/pull/2865)
 * refactor: clearly boundaries between provider and ADC client [#2869](https://github.com/apache/apisix-ingress-controller/pull/2869)
 * chore(deps): bump go.opentelemetry.io/otel/sdk from 1.45.0 to 1.47.0 [#2912](https://github.com/apache/apisix-ingress-controller/pull/2912)
+* chore(deps): bump github.com/klauspost/compress from 1.18.7 to 1.20.2 [#2927](https://github.com/apache/apisix-ingress-controller/pull/2927)
+* chore(deps): bump github.com/go-openapi/swag/yamlutils from 0.26.0 to 0.27.1 [#2928](https://github.com/apache/apisix-ingress-controller/pull/2928)
 * ci: use the pinned official adc image in all e2e workflows [#2923](https://github.com/apache/apisix-ingress-controller/pull/2923)
 * ci: load only the node platform into kind with the containerd image store [#2907](https://github.com/apache/apisix-ingress-controller/pull/2907)
 * ci: remove e2e on adc-node port [#2868](https://github.com/apache/apisix-ingress-controller/pull/2868)

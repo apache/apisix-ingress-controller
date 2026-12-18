@@ -330,6 +330,8 @@ on that resource.
 * refactor: let adc client independent of external state [#2865](https://github.com/apache/apisix-ingress-controller/pull/2865)
 * refactor: clearly boundaries between provider and ADC client [#2869](https://github.com/apache/apisix-ingress-controller/pull/2869)
 * chore(deps): bump go.opentelemetry.io/otel/sdk from 1.45.0 to 1.47.0 [#2912](https://github.com/apache/apisix-ingress-controller/pull/2912)
+* chore(deps): bump github.com/klauspost/compress from 1.18.7 to 1.20.2 [#2927](https://github.com/apache/apisix-ingress-controller/pull/2927)
+* chore(deps): bump github.com/go-openapi/swag/yamlutils from 0.26.0 to 0.27.1 [#2928](https://github.com/apache/apisix-ingress-controller/pull/2928)
 * ci: use the pinned official adc image in all e2e workflows [#2923](https://github.com/apache/apisix-ingress-controller/pull/2923)
 * ci: load only the node platform into kind with the containerd image store [#2907](https://github.com/apache/apisix-ingress-controller/pull/2907)
 * ci: remove e2e on adc-node port [#2868](https://github.com/apache/apisix-ingress-controller/pull/2868)
@@ -362,9 +364,11 @@ https://github.com/apache/apisix-ingress-controller/issues.
 * 玉升
 
 ### Changes
-<details><summary>45 commits</summary>
+<details><summary>47 commits</summary>
 <p>
 
+  * [`fb628d24`](https://github.com/apache/apisix-ingress-controller/commit/fb628d241e2e65d74b2663f977313ee35bd71327) chore(deps): bump github.com/go-openapi/swag/yamlutils (#2928)
+  * [`5fa54bf9`](https://github.com/apache/apisix-ingress-controller/commit/5fa54bf96dd1edb45e2ffae59f4a9399dfc18175) chore(deps): bump github.com/klauspost/compress from 1.18.7 to 1.20.2 (#2927)
   * [`eb326997`](https://github.com/apache/apisix-ingress-controller/commit/eb326997be73e7ef7c49e4d3be874db7f8138b20) test: give each conformance Gateway its own data plane (#2931)
   * [`10cfb693`](https://github.com/apache/apisix-ingress-controller/commit/10cfb693356742be41165cd6ca70dc0202a6f9ae) fix: sync only one GatewayProxy per shared control plane target (#2929)
   * [`e73a3513`](https://github.com/apache/apisix-ingress-controller/commit/e73a3513471e635050ca0d698e689b201eae6c3d) fix: reject $secret:// and $env:// references in Ingress and route filters (#2922)
@@ -417,6 +421,12 @@ https://github.com/apache/apisix-ingress-controller/issues.
 
 * **cel.dev/expr**                                                     v0.25.1 -> v0.25.2
 * **github.com/go-logr/logr**                                          v1.4.3 -> v1.4.4
+* **github.com/go-openapi/swag/conv**                                  v0.26.0 -> v0.27.1
+* **github.com/go-openapi/swag/jsonutils**                             v0.26.0 -> v0.27.1
+* **github.com/go-openapi/swag/pools**                                 v0.27.1 **_new_**
+* **github.com/go-openapi/swag/typeutils**                             v0.26.0 -> v0.27.1
+* **github.com/go-openapi/swag/yamlutils**                             v0.26.0 -> v0.27.1
+* **github.com/klauspost/compress**                                    v1.18.7 -> v1.20.2
 * **github.com/stretchr/testify**                                      v1.11.1 -> v1.12.1
 * **go.opentelemetry.io/otel**                                         v1.44.0 -> v1.47.0
 * **go.opentelemetry.io/otel/exporters/otlp/otlptrace**                v1.44.0 -> v1.45.0
