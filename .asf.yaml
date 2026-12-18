@@ -52,15 +52,3 @@ github:
       1.8.0:
         required_pull_request_reviews:
           required_approving_review_count: 1      
-      v2.0.0:
-        required_pull_request_reviews:
-          required_approving_review_count: 1
-      v2.1.0:
-        required_pull_request_reviews:
-          required_approving_review_count: 1
-      v2.2.0:
-        required_pull_request_reviews:
-          required_approving_review_count: 1
-      v2.3.0:
-        required_pull_request_reviews:
-          required_approving_review_count: 1
