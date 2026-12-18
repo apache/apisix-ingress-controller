@@ -75,6 +75,8 @@ func (r *ApisixRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				predicate.AnnotationChangedPredicate{},
 				predicate.NewPredicateFuncs(TypePredicate[*corev1.Secret]()),
 				predicate.NewPredicateFuncs(TypePredicate[*corev1.Namespace]()),
+				// a publish Service's address lives in its status, which never bumps the generation
+				predicate.NewPredicateFuncs(TypePredicate[*corev1.Service]()),
 			),
 		).
 		Watches(
@@ -89,6 +91,12 @@ func (r *ApisixRouteReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		).
 		Watches(&discoveryv1.EndpointSlice{},
 			handler.EnqueueRequestsFromMapFunc(r.listApisixRoutesForService),
+		).
+		// The route status carries the addresses of a GatewayProxy's publishService, so a
+		// change of that Service's load balancer address has to reach the routes.
+		Watches(&corev1.Service{},
+			handler.EnqueueRequestsFromMapFunc(r.listApisixRoutesForPublishService),
+			builder.WithPredicates(publishServiceAddressChangedPredicate()),
 		).
 		Watches(&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(r.listApisixRoutesForSecret),
@@ -176,8 +184,34 @@ func (r *ApisixRouteReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		r.Log.Error(err, "failed to process", "apisixroute", utils.NamespacedName(&ar))
 		return ctrl.Result{}, err
 	}
+	r.setLoadBalancerStatus(ctx, tctx, &ar, ic)
 
 	return ctrl.Result{}, nil
+}
+
+// setLoadBalancerStatus copies the addresses of the GatewayProxy that serves the route into
+// its status, the same addresses an Ingress of the class gets, so tools such as external-dns
+// can point the route's hosts at the gateway. On failure the previous addresses are kept.
+func (r *ApisixRouteReconciler) setLoadBalancerStatus(ctx context.Context, tctx *provider.TranslateContext,
+	ar *apiv2.ApisixRoute, ic *networkingv1.IngressClass) {
+	gatewayProxy, ok := tctx.GatewayProxies[utils.NamespacedNameKind(ic)]
+	if !ok {
+		return
+	}
+	addresses, err := gatewayProxyLoadBalancerIngress(ctx, r.Client, r.Log, &gatewayProxy, k8stypes.NamespacedName{})
+	if err != nil {
+		r.Log.Error(err, "failed to resolve the gateway addresses", "apisixroute", utils.NamespacedName(ar))
+		return
+	}
+	if len(addresses) == 0 {
+		ar.Status.LoadBalancer.Ingress = nil
+		return
+	}
+	ingress := make([]apiv2.ApisixRouteLoadBalancerIngress, 0, len(addresses))
+	for _, addr := range addresses {
+		ingress = append(ingress, apiv2.ApisixRouteLoadBalancerIngress{IP: addr.IP, Hostname: addr.Hostname})
+	}
+	ar.Status.LoadBalancer.Ingress = ingress
 }
 
 func (r *ApisixRouteReconciler) processApisixRoute(tctx *provider.TranslateContext, in *apiv2.ApisixRoute) error {
@@ -645,6 +679,27 @@ func (r *ApisixRouteReconciler) listApisixRouteForGatewayProxy(ctx context.Conte
 	return listIngressClassRequestsForGatewayProxy(ctx, r.Client, object, r.Log, r.listApisixRouteForIngressClass)
 }
 
+// listApisixRoutesForPublishService returns the ApisixRoutes served by any GatewayProxy that
+// publishes the given Service's addresses through publishService.
+func (r *ApisixRouteReconciler) listApisixRoutesForPublishService(ctx context.Context, obj client.Object) []reconcile.Request {
+	svc, ok := obj.(*corev1.Service)
+	if !ok {
+		return nil
+	}
+	var gatewayProxies v1alpha1.GatewayProxyList
+	if err := r.List(ctx, &gatewayProxies); err != nil {
+		r.Log.Error(err, "failed to list GatewayProxies for publish Service", "service", utils.NamespacedName(svc))
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range gatewayProxies.Items {
+		if gatewayProxyPublishesService(&gatewayProxies.Items[i], svc) {
+			requests = append(requests, r.listApisixRouteForGatewayProxy(ctx, &gatewayProxies.Items[i])...)
+		}
+	}
+	return pkgutils.DedupComparable(requests)
+}
+
 func (r *ApisixRouteReconciler) listApisixRouteForApisixUpstream(ctx context.Context, object client.Object) (requests []reconcile.Request) {
 	au, ok := object.(*apiv2.ApisixUpstream)
 	if !ok {
@@ -664,7 +719,7 @@ func (r *ApisixRouteReconciler) listApisixRouteForApisixUpstream(ctx context.Con
 }
 
 func (r *ApisixRouteReconciler) updateStatus(ar *apiv2.ApisixRoute, err error) {
-	SetApisixCRDConditionAccepted(&ar.Status, ar.GetGeneration(), err)
+	SetApisixCRDConditionAccepted(&ar.Status.ApisixStatus, ar.GetGeneration(), err)
 	r.Updater.Update(status.Update{
 		NamespacedName: utils.NamespacedName(ar),
 		Resource:       &apiv2.ApisixRoute{},

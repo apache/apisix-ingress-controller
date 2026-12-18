@@ -1334,6 +1334,39 @@ _Base type:_ `[ApisixRouteHTTPMatchExpr](#apisixroutehttpmatchexpr)`
 _Appears in:_
 - [ApisixRouteHTTPMatch](#apisixroutehttpmatch)
 
+#### ApisixRouteLoadBalancerIngress
+
+
+ApisixRouteLoadBalancerIngress is a single address of the gateway.
+
+
+
+| Field | Description |
+| --- | --- |
+| `ip` _string_ | IP is set for addresses that are IP based. |
+| `hostname` _string_ | Hostname is set for addresses that are DNS based. |
+
+
+_Appears in:_
+- [ApisixRouteLoadBalancerStatus](#apisixrouteloadbalancerstatus)
+
+#### ApisixRouteLoadBalancerStatus
+
+
+ApisixRouteLoadBalancerStatus lists the addresses of the gateway that serves the route.
+They come from the statusAddress or publishService of the GatewayProxy, the same way
+they do for an Ingress, so tools such as external-dns can create DNS records for the
+route's hosts.
+
+
+
+| Field | Description |
+| --- | --- |
+| `ingress` _[ApisixRouteLoadBalancerIngress](#apisixrouteloadbalanceringress) array_ | Ingress is a list of the IP addresses and hostnames of the gateway. |
+
+
+
+
 #### ApisixRoutePlugin
 
 
@@ -1375,6 +1408,8 @@ It defines routing rules for both HTTP and stream traffic.
 
 _Appears in:_
 - [ApisixRoute](#apisixroute)
+
+
 
 #### ApisixRouteStream
 
@@ -1467,16 +1502,86 @@ _Appears in:_
 - [ApisixUpstreamSpec](#apisixupstreamspec)
 - [PortLevelSettings](#portlevelsettings)
 
+#### ApisixStatus
+
+
+ApisixStatus is the status report for Apisix ingress Resources
+
+
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/#condition-v1-meta) array_ |  |
 
 
 
 
+#### ApisixStatus
+
+
+ApisixStatus is the status report for Apisix ingress Resources
+
+
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/#condition-v1-meta) array_ |  |
 
 
 
 
+#### ApisixStatus
 
 
+ApisixStatus is the status report for Apisix ingress Resources
+
+
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/#condition-v1-meta) array_ |  |
+
+
+
+
+#### ApisixStatus
+
+
+ApisixStatus is the status report for Apisix ingress Resources
+
+
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/#condition-v1-meta) array_ |  |
+
+
+
+
+#### ApisixStatus
+
+
+ApisixStatus is the status report for Apisix ingress Resources
+
+
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/#condition-v1-meta) array_ |  |
+
+
+
+
+#### ApisixStatus
+
+
+ApisixStatus is the status report for Apisix ingress Resources
+
+
+
+| Field | Description |
+| --- | --- |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.30/#condition-v1-meta) array_ |  |
 
 
 
