@@ -260,6 +260,12 @@ spec:
 
 To create a route that proxies requests to a service publicly hosted:
 
+:::note
+
+The controller does not route to an `ExternalName` Service whose `externalName` is `localhost`, a loopback address (`127.0.0.0/8`, `::1`), an unspecified address (`0.0.0.0`, `::`), a link-local address (`169.254.0.0/16`, `fe80::/10`), or a name that resolves to one of them when the controller looks it up. For a Gateway API route, the rule responds with `500`. For an Ingress, the backend has no nodes. For an ApisixUpstream, the upstream is not configured.
+
+:::
+
 <Tabs
 groupId="k8s-api"
 defaultValue="gateway"

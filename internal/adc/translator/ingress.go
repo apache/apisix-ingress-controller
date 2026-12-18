@@ -37,6 +37,7 @@ import (
 	"github.com/apache/apisix-ingress-controller/internal/provider"
 	sslutils "github.com/apache/apisix-ingress-controller/internal/ssl"
 	internaltypes "github.com/apache/apisix-ingress-controller/internal/types"
+	"github.com/apache/apisix-ingress-controller/internal/utils"
 )
 
 func (t *Translator) translateIngressTLS(namespace, name string, tlsIndex int, ingressTLS *networkingv1.IngressTLS, secret *corev1.Secret, labels map[string]string) (*adctypes.SSL, error) {
@@ -249,6 +250,10 @@ func (t *Translator) resolveIngressUpstream(
 		}
 	}
 	if getService.Spec.Type == corev1.ServiceTypeExternalName {
+		if err := utils.ValidateExternalName(getService.Spec.ExternalName); err != nil {
+			t.Log.Error(err, "skip ExternalName backend", "service", utils.NamespacedName(getService))
+			return protocol
+		}
 		servicePort := 80
 		if getServicePort != nil {
 			servicePort = int(getServicePort.Port)

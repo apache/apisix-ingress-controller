@@ -266,6 +266,9 @@ func translateApisixUpstreamExternalNodesService(tctx *provider.TranslateContext
 	if svc.Spec.Type != corev1.ServiceTypeExternalName {
 		return errors.Errorf("ApisixUpstream %s ExternalNodes[] must refers to a ExternalName service: %s", utils.NamespacedName(au), node.Name)
 	}
+	if err := utils.ValidateExternalName(svc.Spec.ExternalName); err != nil {
+		return err
+	}
 
 	weight := apiv2.DefaultWeight
 	if node.Weight != nil {
