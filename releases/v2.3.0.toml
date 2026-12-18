@@ -315,6 +315,7 @@ on that resource.
 * chore(deps): bump github.com/go-openapi/swag/yamlutils from 0.26.0 to 0.27.1 [#2928](https://github.com/apache/apisix-ingress-controller/pull/2928)
 * ci: use the pinned official adc image in all e2e workflows [#2923](https://github.com/apache/apisix-ingress-controller/pull/2923)
 * ci: load only the node platform into kind with the containerd image store [#2907](https://github.com/apache/apisix-ingress-controller/pull/2907)
+* ci: move docker actions to ASF-approved versions and protect the 2.x release branches [#2934](https://github.com/apache/apisix-ingress-controller/pull/2934)
 * ci: remove e2e on adc-node port [#2868](https://github.com/apache/apisix-ingress-controller/pull/2868)
 * test: give each conformance Gateway its own data plane [#2931](https://github.com/apache/apisix-ingress-controller/pull/2931)
 * test: add adc rust variant for e2e [#2852](https://github.com/apache/apisix-ingress-controller/pull/2852)

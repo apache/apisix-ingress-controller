@@ -334,6 +334,7 @@ on that resource.
 * chore(deps): bump github.com/go-openapi/swag/yamlutils from 0.26.0 to 0.27.1 [#2928](https://github.com/apache/apisix-ingress-controller/pull/2928)
 * ci: use the pinned official adc image in all e2e workflows [#2923](https://github.com/apache/apisix-ingress-controller/pull/2923)
 * ci: load only the node platform into kind with the containerd image store [#2907](https://github.com/apache/apisix-ingress-controller/pull/2907)
+* ci: move docker actions to ASF-approved versions and protect the 2.x release branches [#2934](https://github.com/apache/apisix-ingress-controller/pull/2934)
 * ci: remove e2e on adc-node port [#2868](https://github.com/apache/apisix-ingress-controller/pull/2868)
 * test: give each conformance Gateway its own data plane [#2931](https://github.com/apache/apisix-ingress-controller/pull/2931)
 * test: add adc rust variant for e2e [#2852](https://github.com/apache/apisix-ingress-controller/pull/2852)
@@ -364,9 +365,10 @@ https://github.com/apache/apisix-ingress-controller/issues.
 * 玉升
 
 ### Changes
-<details><summary>47 commits</summary>
+<details><summary>48 commits</summary>
 <p>
 
+  * [`f889103b`](https://github.com/apache/apisix-ingress-controller/commit/f889103bb45bce817ce6b23e293f16826f5b3415) ci: move docker actions to ASF-approved versions and protect the 2.x release branches (#2934)
   * [`fb628d24`](https://github.com/apache/apisix-ingress-controller/commit/fb628d241e2e65d74b2663f977313ee35bd71327) chore(deps): bump github.com/go-openapi/swag/yamlutils (#2928)
   * [`5fa54bf9`](https://github.com/apache/apisix-ingress-controller/commit/5fa54bf96dd1edb45e2ffae59f4a9399dfc18175) chore(deps): bump github.com/klauspost/compress from 1.18.7 to 1.20.2 (#2927)
   * [`eb326997`](https://github.com/apache/apisix-ingress-controller/commit/eb326997be73e7ef7c49e4d3be874db7f8138b20) test: give each conformance Gateway its own data plane (#2931)
