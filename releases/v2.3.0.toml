@@ -1,0 +1,329 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# commit to be tagged for new release
+commit = "HEAD"
+
+# project_name is used to refer to the project in the notes
+project_name = "apisix-ingress-controller"
+
+# github_repo is the github project, only github is currently supported
+github_repo = "apache/apisix-ingress-controller"
+
+# match_deps is a pattern to determine which dependencies should be included
+# as part of this release. The changelog will also include changes for these
+# dependencies based on the change in the dependency's version.
+match_deps = "^github.com/(apache/[a-zA-Z0-9-]+)$"
+
+# previous release of this project for determining changes
+previous = "2.2.0"
+
+# pre_release is whether to include a disclaimer about being a pre-release
+pre_release = false
+
+preface = """\
+
+## Highlights
+
+* **TLSRoute in `Passthrough` mode** [#2882](https://github.com/apache/apisix-ingress-controller/pull/2882). A `Passthrough` listener forwards the TLS stream to the backend untouched and picks the backend by SNI. Requires APISIX 3.19.0 or later.
+* **`namespace_selector`** limits the namespaces whose Ingress and `apisix.apache.org/v2` resources the controller handles, as in 1.x [#2891](https://github.com/apache/apisix-ingress-controller/pull/2891).
+* **`secretRef` in `apisix.apache.org/v1alpha1` plugin configuration** (`PluginConfig`, `Consumer`, `L4RoutePolicy`) [#2855](https://github.com/apache/apisix-ingress-controller/pull/2855), and a **custom CA certificate for the control plane connection** [#2826](https://github.com/apache/apisix-ingress-controller/pull/2826).
+* **Data plane sync failures are reported in status**: a `DataPlaneAvailable` condition on `GatewayProxy`, and `SyncFailed` on the resource a rejection is attributed to [#2856](https://github.com/apache/apisix-ingress-controller/pull/2856).
+* **Stale configuration is removed** when a route loses its Gateway, its listener or its plugin config, when a Gateway is deleted, and when an `ApisixConsumer` moves to another IngressClass. Two `GatewayProxy` resources that point to the same APISIX no longer delete each other's configuration [#2929](https://github.com/apache/apisix-ingress-controller/pull/2929).
+* **Gateway API conformance**: every core test of the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` profiles now runs and passes, with each Gateway bound to its own APISIX [#2905](https://github.com/apache/apisix-ingress-controller/pull/2905) [#2882](https://github.com/apache/apisix-ingress-controller/pull/2882) [#2931](https://github.com/apache/apisix-ingress-controller/pull/2931).
+* **Security fixes**: `$secret://` and `$env://` references are rejected in Ingress annotations and route filters, the admission webhook no longer sends serverless functions to APISIX for validation, and plugin configuration is kept out of the logs.
+
+---
+
+## Upgrade Notes
+
+**Update the CRDs and the RBAC rules.** `GatewayProxy` gains `status.conditions` and
+`spec.provider.controlPlane.caCert`, and the v1alpha1 plugin type gains `secretRef`. The
+controller now writes `gatewayproxies/status`; a hand-maintained `ClusterRole` must grant it
+or the `GatewayProxy` status is not written.
+
+**Every generated APISIX resource gets a new name and ID once**
+[#2918](https://github.com/apache/apisix-ingress-controller/pull/2918). Route, service and
+stream route names gain the lowercase resource kind as a prefix (`httproute_default_foo_0`),
+and IDs are derived from SHA-256 instead of CRC32, so a `HTTPRoute`, an `ApisixRoute` and an
+`Ingress` with the same name no longer overwrite each other. On the first sync after the
+upgrade the controller replaces the old resources with the new ones. Anything keyed by route
+or service ID starts over, such as Prometheus series and local rate-limit counters. Consumer
+usernames do not change. With APISIX older than 3.15.0, which limits names to 100 characters,
+a name close to the limit can now exceed it.
+
+**The `apisix` provider only reconciles resources it created**
+[#2906](https://github.com/apache/apisix-ingress-controller/pull/2906). Synchronization is
+scoped to the `manager-by: apisix-ingress-controller` label, so services and routes created
+through the Admin API by other tools are no longer deleted. Global rules and plugin metadata
+are not label-filtered by ADC. `apisix-standalone` is unchanged.
+
+**The default ADC sidecar is 0.33.1.** ADC 0.30.3 or later is required for sync failures to
+be attributed to a resource.
+
+**Configuration that used to be left on the data plane is now removed**
+[#2834](https://github.com/apache/apisix-ingress-controller/pull/2834)
+[#2858](https://github.com/apache/apisix-ingress-controller/pull/2858)
+[#2859](https://github.com/apache/apisix-ingress-controller/pull/2859)
+[#2874](https://github.com/apache/apisix-ingress-controller/pull/2874)
+[#2905](https://github.com/apache/apisix-ingress-controller/pull/2905). A route stops being
+served when no parent accepts it any more, when it moves to a Gateway of another controller,
+or when the `ApisixPluginConfig` it references is deleted. Deleting one Gateway no longer
+removes the routes and certificates of other Gateways that share its `GatewayProxy`. If you
+relied on such a route still answering, it stops after the upgrade.
+
+---
+
+## Breaking Changes
+
+### A route attached only to `HTTPS` listeners no longer answers plain HTTP
+
+[#2864](https://github.com/apache/apisix-ingress-controller/pull/2864). An `HTTPRoute` or
+`GRPCRoute` whose listeners are all `HTTPS` gets the predicate `scheme == https`, and one whose
+listeners are all `HTTP` gets `scheme == http`. A route attached to both kinds is not pinned.
+If TLS is terminated in front of APISIX, the connection APISIX accepts is plain HTTP: declare
+that listener as `HTTP`, otherwise the route stops matching.
+
+### Two `GatewayProxy` resources cannot share one APISIX
+
+[#2929](https://github.com/apache/apisix-ingress-controller/pull/2929). A `GatewayProxy`
+whose Service or endpoints overlap with another one's is no longer synced, and reports
+`DataPlaneAvailable=False` with reason `TargetConflict`. The one referenced by a Gateway or
+IngressClass wins, then the oldest. The webhook rejects a new overlap; the admin key is not
+part of the comparison. Point each `GatewayProxy` to its own APISIX, or let several Gateways
+reference one `GatewayProxy`.
+
+### A `Passthrough` listener no longer terminates TLS
+
+[#2882](https://github.com/apache/apisix-ingress-controller/pull/2882). It used to behave like
+`Terminate`. Its stream routes now carry `tls_passthrough`, so APISIX must listen on that port
+with `tls_passthrough: true` (APISIX 3.19.0 or later):
+
+```yaml
+apisix:
+  stream_proxy:
+    tcp:
+      - addr: 9110
+        tls: true              # Terminate
+      - addr: 9120
+        tls_passthrough: true  # Passthrough
+```
+
+A `TLSRoute` whose hostnames match none of its listeners is now `Accepted=False` with
+`NoMatchingListenerHostname` and removed from the data plane, as `HTTPRoute` already was.
+
+### `$secret://` and `$env://` are rejected in Ingress annotations and route filters
+
+[#2922](https://github.com/apache/apisix-ingress-controller/pull/2922). APISIX resolves
+these references in any string of a plugin configuration, so an annotation such as
+`response-rewrite-set-header: "X-Value:$env://SOME_VAR"` returned the gateway's environment
+variable. The webhook now rejects such an Ingress; one that reaches the controller has every
+route return 500. An `HTTPRoute` or `GRPCRoute` filter holding a reference makes its rule
+return 500. Put secret values in `ApisixPluginConfig` or `PluginConfig` with `secretRef`.
+
+### An unresolved `ExtensionRef` filter returns 500
+
+[#2875](https://github.com/apache/apisix-ingress-controller/pull/2875). A rule whose
+`ExtensionRef` has an unsupported group or kind, or points to a missing `PluginConfig` or
+Secret, used to forward requests without the filter. It now returns 500 and the route reports
+`ResolvedRefs=False`. Only `apisix.apache.org/PluginConfig` is supported.
+
+### Invalid configuration is rejected instead of dropped
+
+A `GatewayProxy` plugin or plugin metadata that is not a JSON object
+[#2878](https://github.com/apache/apisix-ingress-controller/pull/2878), an `L4RoutePolicy`
+plugin that cannot be rendered
+[#2876](https://github.com/apache/apisix-ingress-controller/pull/2876), and an `ApisixRoute`
+`servicePort` that does not resolve, such as `""`
+[#2860](https://github.com/apache/apisix-ingress-controller/pull/2860), used to be logged and
+skipped. They now fail the sync of that resource and say so in its status.
+
+### The Secret of a cross-namespace `ApisixPluginConfig` is read from its own namespace
+
+[#2901](https://github.com/apache/apisix-ingress-controller/pull/2901). An `ApisixRoute` that
+references an `ApisixPluginConfig` in another namespace now needs the plugin config's
+`secretRef` Secret in the plugin config's namespace, where translation always read it.
+
+---
+
+## Features
+
+### TLSRoute in `Passthrough` mode
+
+[#2882](https://github.com/apache/apisix-ingress-controller/pull/2882). Each listener port
+carries its own SNI set, and a route hostname now intersects with every listener hostname it
+covers.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: apisix
+spec:
+  gatewayClassName: apisix
+  listeners:
+    - name: tls-passthrough
+      protocol: TLS
+      port: 9120
+      tls:
+        mode: Passthrough
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata:
+  name: backend
+spec:
+  parentRefs:
+    - name: apisix
+  hostnames:
+    - backend.example.com
+  rules:
+    - backendRefs:
+        - name: backend
+          port: 443
+```
+
+### `namespace_selector`
+
+[#2891](https://github.com/apache/apisix-ingress-controller/pull/2891). Every entry must match;
+equality and `in` entries on the same key are merged, so this selects namespaces labeled
+`team=a` or `team=b` that are also labeled `env=prod`:
+
+```yaml
+namespace_selector:
+  - "team=a"
+  - "team=b"
+  - "env=prod"
+```
+
+It covers Ingress and `apisix.apache.org/v2` resources. Gateway API resources are not
+filtered; use the listeners' `allowedRoutes`. When a namespace stops matching, the
+configuration of its resources is removed.
+
+### `secretRef` in v1alpha1 plugin configuration
+
+[#2855](https://github.com/apache/apisix-ingress-controller/pull/2855). The Secret data is
+merged over `config`; a key is a dot-separated path, so `session.secret` sets `secret` inside
+`session`. The Secret must be in the namespace of the resource that declares the plugin.
+
+```yaml
+apiVersion: apisix.apache.org/v1alpha1
+kind: PluginConfig
+metadata:
+  name: oidc
+spec:
+  plugins:
+    - name: openid-connect
+      secretRef:
+        name: oidc-credentials
+      config:
+        discovery: https://idp.example.com/.well-known/openid-configuration
+```
+
+### CA certificate for the control plane connection
+
+[#2826](https://github.com/apache/apisix-ingress-controller/pull/2826). With `tlsVerify: true`
+the control plane certificate is verified against this bundle instead of the system trust
+store:
+
+```yaml
+apiVersion: apisix.apache.org/v1alpha1
+kind: GatewayProxy
+spec:
+  provider:
+    type: ControlPlane
+    controlPlane:
+      endpoints:
+        - https://apisix-admin.default.svc:9180
+      tlsVerify: true
+      caCert:
+        value: |
+          -----BEGIN CERTIFICATE-----
+          ...
+          -----END CERTIFICATE-----
+```
+
+### Sync failures in status
+
+[#2856](https://github.com/apache/apisix-ingress-controller/pull/2856). `GatewayProxy` reports
+`DataPlaneAvailable`, recomputed every sync, and a `Warning` event per failed instance. A
+rejection that ADC attributes to one resource sets `Accepted=False` with reason `SyncFailed`
+on that resource.
+
+### Other features
+
+* feat(cache): track which Kubernetes resource owns each service, ssl and consumer [#2883](https://github.com/apache/apisix-ingress-controller/pull/2883)
+* feat(cache): rewrite global_rules and plugin_metadata as owned rows [#2884](https://github.com/apache/apisix-ingress-controller/pull/2884)
+* feat(apisix): attribute a GatewayProxy's global rules and plugin metadata to itself [#2885](https://github.com/apache/apisix-ingress-controller/pull/2885)
+* feat: prepare isolate bad resource [#2880](https://github.com/apache/apisix-ingress-controller/pull/2880)
+
+---
+
+## Security Fixes
+
+* fix: reject $secret:// and $env:// references in Ingress and route filters [#2922](https://github.com/apache/apisix-ingress-controller/pull/2922)
+* fix: skip serverless plugins in admission validation [#2921](https://github.com/apache/apisix-ingress-controller/pull/2921)
+* fix: stop logging plugin config and whole HTTPRoute/Gateway objects [#2892](https://github.com/apache/apisix-ingress-controller/pull/2892)
+* chore(deps): bump OpenTelemetry Go modules to v1.45.0 [#2889](https://github.com/apache/apisix-ingress-controller/pull/2889)
+* chore(deps): bump google.golang.org/grpc from 1.82.1 to 1.83.2 [#2853](https://github.com/apache/apisix-ingress-controller/pull/2853)
+
+---
+
+## Bug Fixes
+
+* fix: sync only one GatewayProxy per shared control plane target [#2929](https://github.com/apache/apisix-ingress-controller/pull/2929)
+* fix: keep generated resource identities distinct across kinds [#2918](https://github.com/apache/apisix-ingress-controller/pull/2918)
+* fix: preserve fractional seconds in upstream timeouts [#2894](https://github.com/apache/apisix-ingress-controller/pull/2894)
+* fix: scope APISIX synchronization to controller-managed resources [#2906](https://github.com/apache/apisix-ingress-controller/pull/2906)
+* fix: preserve shared GatewayProxy resources when deleting Gateways [#2905](https://github.com/apache/apisix-ingress-controller/pull/2905)
+* fix: surface Gateway API route translation failures in status [#2898](https://github.com/apache/apisix-ingress-controller/pull/2898)
+* fix: resolve ApisixPluginConfig secretRef in its own namespace [#2901](https://github.com/apache/apisix-ingress-controller/pull/2901)
+* fix: reject invalid GatewayProxy plugin configuration [#2878](https://github.com/apache/apisix-ingress-controller/pull/2878)
+* fix: reject an ApisixRoute servicePort that cannot resolve [#2860](https://github.com/apache/apisix-ingress-controller/pull/2860)
+* fix: reject invalid L4RoutePolicy plugin config [#2876](https://github.com/apache/apisix-ingress-controller/pull/2876)
+* fix(gateway-api): honor TLSRoute listener ports [#2881](https://github.com/apache/apisix-ingress-controller/pull/2881)
+* fix: remove consumer config after ingress class handoff [#2874](https://github.com/apache/apisix-ingress-controller/pull/2874)
+* fix: return an error response for unresolved ExtensionRef [#2875](https://github.com/apache/apisix-ingress-controller/pull/2875)
+* fix: retract route configuration when no parent accepts the route any more [#2858](https://github.com/apache/apisix-ingress-controller/pull/2858)
+* fix: retract configuration when a referenced ApisixPluginConfig is gone [#2859](https://github.com/apache/apisix-ingress-controller/pull/2859)
+* fix: pin a route to the scheme its listeners accept [#2864](https://github.com/apache/apisix-ingress-controller/pull/2864)
+* fix: delete data plane config when a route leaves a managed Gateway [#2834](https://github.com/apache/apisix-ingress-controller/pull/2834)
+* fix: stop requeueing ApisixConsumer forever after a successful delete [#2850](https://github.com/apache/apisix-ingress-controller/pull/2850)
+* fix: fall back to publishService for Gateway status addresses [#2846](https://github.com/apache/apisix-ingress-controller/pull/2846)
+
+---
+
+## Chores
+
+* refactor: let adc client independent of external state [#2865](https://github.com/apache/apisix-ingress-controller/pull/2865)
+* refactor: clearly boundaries between provider and ADC client [#2869](https://github.com/apache/apisix-ingress-controller/pull/2869)
+* chore(deps): bump go.opentelemetry.io/otel/sdk from 1.45.0 to 1.47.0 [#2912](https://github.com/apache/apisix-ingress-controller/pull/2912)
+* ci: use the pinned official adc image in all e2e workflows [#2923](https://github.com/apache/apisix-ingress-controller/pull/2923)
+* ci: load only the node platform into kind with the containerd image store [#2907](https://github.com/apache/apisix-ingress-controller/pull/2907)
+* ci: remove e2e on adc-node port [#2868](https://github.com/apache/apisix-ingress-controller/pull/2868)
+* test: give each conformance Gateway its own data plane [#2931](https://github.com/apache/apisix-ingress-controller/pull/2931)
+* test: add adc rust variant for e2e [#2852](https://github.com/apache/apisix-ingress-controller/pull/2852)
+* fix(test): keep one recordingProvider stub so internal/controller builds [#2854](https://github.com/apache/apisix-ingress-controller/pull/2854)
+
+---
+
+## Documentation
+
+* docs: correct resolveGranularity value [#2919](https://github.com/apache/apisix-ingress-controller/pull/2919)
+* docs: fix generated CRD reference self-links [#2904](https://github.com/apache/apisix-ingress-controller/pull/2904)
+* docs: clarify Ingress route configuration and deployment architecture [#2848](https://github.com/apache/apisix-ingress-controller/pull/2848)
+
+"""
