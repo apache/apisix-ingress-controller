@@ -330,6 +330,30 @@ func TestConsumerValidator_NoWarnings(t *testing.T) {
 	require.Empty(t, warnings)
 }
 
+// A credential config that cannot be translated must be rejected at admission,
+// not accepted and then dropped from the data plane.
+func TestConsumerValidator_DenyInvalidCredentialConfig(t *testing.T) {
+	consumer := &apisixv1alpha1.Consumer{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo",
+			Namespace: "default",
+		},
+		Spec: apisixv1alpha1.ConsumerSpec{
+			GatewayRef: apisixv1alpha1.GatewayRef{Name: "test-gateway"},
+			Credentials: []apisixv1alpha1.Credential{{
+				Name:   "key",
+				Type:   "key-auth",
+				Config: apiextensionsv1.JSON{Raw: []byte(`["not-an-object"]`)},
+			}},
+		},
+	}
+
+	validator := buildConsumerValidator(t)
+
+	_, err := validator.ValidateCreate(context.Background(), consumer)
+	require.ErrorContains(t, err, `failed to unmarshal config of credential "key" in Consumer default/demo`)
+}
+
 func TestConsumerValidator_DenyDuplicateKeyAuthCredential(t *testing.T) {
 	existing := &apisixv1alpha1.Consumer{
 		ObjectMeta: metav1.ObjectMeta{
