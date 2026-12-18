@@ -193,7 +193,7 @@ conformance-report-path: ## Print the path conformance-test writes the report to
 
 .PHONY: conformance-test
 conformance-test: export INGRESS_IMAGE=$(CONFORMANCE_INGRESS_IMAGE)
-conformance-test: export ADC_IMAGE=$(CONFORMANCE_ADC_IMAGE)
+conformance-test: export ADC_IMAGE:=$(CONFORMANCE_ADC_IMAGE)
 conformance-test: export DATAPLANE_IMAGE=$(CONFORMANCE_DATAPLANE_IMAGE)
 conformance-test:
 	go test -v ./test/conformance -tags conformance,experimental -timeout 60m \

@@ -91,6 +91,17 @@ The fields below are specified in the Gateway API specification but are either p
 | `spec.listeners[].tls.frontendValidation`            | Partially supported  | Enables downstream (client) mTLS. `caCertificateRefs` may reference a `ConfigMap` (Gateway API Core support) or a `Secret` (implementation-specific) holding the CA certificate under the `ca.crt` key; clients are then required to present a certificate signed by one of the referenced CAs. |
 | `spec.addresses`                                     | Not supported        | Controller does not read or act on `spec.addresses`.                                           |
 
+## Binding a Gateway to a data plane
+
+The controller does not deploy APISIX. A Gateway names the APISIX deployment it belongs to through `spec.infrastructure.parametersRef`, which references a [GatewayProxy](./resources.md#gateway-api-extensions) in the same namespace.
+
+Gateways that resolve to the same APISIX deployment share its addresses, ports and routing table. A route attached to one of them can therefore answer traffic sent to another, for example when both listen on the same port without a hostname, or when a wildcard hostname on one covers hostnames the other should reject. The controller does not report such overlaps between Gateways.
+
+- To isolate Gateways from each other, give each one its own GatewayProxy that points to its own APISIX deployment.
+- To share one APISIX deployment, reference the same GatewayProxy from each Gateway and make sure that listeners on the same port use the same protocol and TLS mode and have hostnames that do not overlap.
+
+In both cases the Service in front of APISIX has to expose the listener ports and forward each of them to the APISIX port that handles its protocol.
+
 ## Listener protocol and the request scheme
 
 A route answers only the schemes its listeners accept. When every listener a route attached to is `HTTPS`, the route is pinned to the `https` scheme, so a plaintext request for the same hostname and path does not match it. When they are all `HTTP`, it is pinned to `http`. A route attached to both is pinned to neither, because it is meant to serve both.
