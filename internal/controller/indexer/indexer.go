@@ -62,6 +62,7 @@ func SetupAPIv1alpha1Indexer(mgr ctrl.Manager) error {
 		&v1alpha1.BackendTrafficPolicy{}: setupBackendTrafficPolicyIndexer,
 		&v1alpha1.Consumer{}:             setupConsumerIndexer,
 		&v1alpha1.GatewayProxy{}:         setupGatewayProxyIndexer,
+		&v1alpha1.HTTPRoutePolicy{}:      setupHTTPRoutePolicyIndexer,
 		&v1alpha1.L4RoutePolicy{}:        setupL4RoutePolicyIndexer,
 		&v1alpha1.PluginConfig{}:         setupPluginConfigIndexer,
 	} {
@@ -305,16 +306,19 @@ func setupHTTPRouteIndexer(mgr ctrl.Manager) error {
 		return err
 	}
 
-	if err := mgr.GetFieldIndexer().IndexField(
+	return nil
+}
+
+// setupHTTPRoutePolicyIndexer is set up whenever the HTTPRoutePolicy API is
+// installed: Ingress reconciliation looks policies up by this index too, also
+// when the cluster has no Gateway API HTTPRoute.
+func setupHTTPRoutePolicyIndexer(mgr ctrl.Manager) error {
+	return mgr.GetFieldIndexer().IndexField(
 		context.Background(),
 		&v1alpha1.HTTPRoutePolicy{},
 		PolicyTargetRefs,
 		HTTPRoutePolicyIndexFunc,
-	); err != nil {
-		return err
-	}
-
-	return nil
+	)
 }
 
 func setupTCPRouteIndexer(mgr ctrl.Manager) error {
