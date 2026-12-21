@@ -35,9 +35,9 @@ import (
 	"github.com/apache/apisix-ingress-controller/internal/provider"
 )
 
-func localExternalNameService(namespace, name, target string) *corev1.Service {
+func localExternalNameService(target string) *corev1.Service {
 	return &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "lo"},
 		Spec: corev1.ServiceSpec{
 			Type:         corev1.ServiceTypeExternalName,
 			ExternalName: target,
@@ -73,7 +73,7 @@ func TestTranslateIngressSkipsLocalExternalName(t *testing.T) {
 	for _, target := range []string{"127.0.0.1", "localhost", "169.254.169.254"} {
 		t.Run(target, func(t *testing.T) {
 			tctx := provider.NewDefaultTranslateContext(context.Background())
-			tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("team", "lo", target)
+			tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService(target)
 
 			result, err := translator.TranslateIngress(tctx, ingress)
 			require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestTranslateIngressSkipsLocalExternalName(t *testing.T) {
 
 	t.Run("remote target", func(t *testing.T) {
 		tctx := provider.NewDefaultTranslateContext(context.Background())
-		tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("team", "lo", "10.0.0.1")
+		tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("10.0.0.1")
 
 		result, err := translator.TranslateIngress(tctx, ingress)
 		require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestTranslateIngressSkipsLocalExternalName(t *testing.T) {
 func TestTranslateHTTPRouteRejectsLocalExternalName(t *testing.T) {
 	translator := NewTranslator(logr.Discard(), "")
 	tctx := provider.NewDefaultTranslateContext(context.Background())
-	tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("team", "lo", "127.0.0.1")
+	tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("127.0.0.1")
 
 	route := &gatewayv1.HTTPRoute{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "lo"},
@@ -131,7 +131,7 @@ func TestTranslateHTTPRouteRejectsLocalExternalName(t *testing.T) {
 func TestTranslateApisixUpstreamRejectsLocalExternalName(t *testing.T) {
 	translator := NewTranslator(logr.Discard(), "")
 	tctx := provider.NewDefaultTranslateContext(context.Background())
-	tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("team", "lo", "0.0.0.0")
+	tctx.Services[types.NamespacedName{Namespace: "team", Name: "lo"}] = localExternalNameService("0.0.0.0")
 
 	au := &apiv2.ApisixUpstream{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "lo"},
