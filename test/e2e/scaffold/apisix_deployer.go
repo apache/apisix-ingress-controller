@@ -328,10 +328,19 @@ func (s *APISIXDeployer) DeployIngress() {
 		ProviderSyncPeriod: 1 * time.Hour,
 		Namespace:          s.namespace,
 		NamespaceSelector:  s.runtimeOpts.NamespaceSelector,
+		SecretNamespaces:   s.secretNamespaces(),
 		Replicas:           ptr.To(1),
 		WebhookEnable:      s.runtimeOpts.EnableWebhook,
 		DisableGatewayAPI:  framework.DisableGatewayAPI,
 	})
+}
+
+// secretNamespaces returns the secret_namespaces the controller is deployed with.
+func (s *APISIXDeployer) secretNamespaces() []string {
+	if s.runtimeOpts.LimitSecretsToOwnNamespace {
+		return []string{s.namespace}
+	}
+	return nil
 }
 
 func (s *APISIXDeployer) ScaleIngress(replicas int) {
@@ -341,6 +350,7 @@ func (s *APISIXDeployer) ScaleIngress(replicas int) {
 		ProviderSyncPeriod: 1 * time.Hour,
 		Namespace:          s.namespace,
 		NamespaceSelector:  s.runtimeOpts.NamespaceSelector,
+		SecretNamespaces:   s.secretNamespaces(),
 		Replicas:           ptr.To(replicas),
 		DisableGatewayAPI:  framework.DisableGatewayAPI,
 	})
