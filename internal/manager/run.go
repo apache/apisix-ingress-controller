@@ -97,6 +97,16 @@ func cacheOptions(secretNamespaces []string) cache.Options {
 	}
 }
 
+// limitSecretNamespaces sets up the manager to cache and read Secrets only in the
+// given namespaces, when there are any.
+func limitSecretNamespaces(setupLog logr.Logger, mgrOptions *ctrl.Options, secretNamespaces []string) {
+	mgrOptions.Cache = cacheOptions(secretNamespaces)
+	if len(secretNamespaces) > 0 {
+		setupLog.Info("limiting the Secret cache to namespaces", "namespaces", secretNamespaces)
+		mgrOptions.NewClient = newClientFunc(secretNamespaces)
+	}
+}
+
 func Run(ctx context.Context, logger logr.Logger) error {
 	cfg := config.ControllerConfig
 
@@ -176,11 +186,7 @@ func Run(ctx context.Context, logger logr.Logger) error {
 		// LeaderElectionReleaseOnCancel: true,
 	}
 
-	mgrOptions.Cache = cacheOptions(cfg.SecretNamespaces)
-	if len(cfg.SecretNamespaces) > 0 {
-		setupLog.Info("limiting the Secret cache to namespaces", "namespaces", cfg.SecretNamespaces)
-		mgrOptions.NewClient = newClientFunc(cfg.SecretNamespaces)
-	}
+	limitSecretNamespaces(setupLog, &mgrOptions, cfg.SecretNamespaces)
 
 	if cfg.Webhook != nil && cfg.Webhook.Enable {
 		webhookServer := webhook.NewServer(webhook.Options{
