@@ -139,13 +139,9 @@ are not covered by this suite.
 ## Coverage and remaining skips
 
 The default profiles are `GATEWAY-HTTP`, `GATEWAY-GRPC`, and `GATEWAY-TLS`.
-Both Admin API and standalone providers run the same tests. Tests requiring
-undeclared Extended features or other profiles are also skipped by the upstream
-suite; those skips are separate from the explicit exclusions below.
-
-| Test | Level | Remaining constraint |
-| --- | --- | --- |
-| `HTTPRouteRedirectPortAndScheme` | Extended | A `RequestRedirect` filter that sets neither `scheme` nor `port` has to keep the listener's port in the `Location` header. The translator leaves it out, which fails for the listener on port 8080. |
+Both Admin API and standalone providers run the same tests, and no test is
+excluded explicitly. The upstream suite itself skips tests that require
+undeclared Extended features or other profiles.
 
 The invalid-backend Core tests for unknown kinds, missing Services, and denied
 cross-namespace references are enabled. They check both `ResolvedRefs=False`
