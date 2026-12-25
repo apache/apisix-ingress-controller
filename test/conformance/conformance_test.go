@@ -21,22 +21,13 @@ import (
 	"testing"
 
 	"sigs.k8s.io/gateway-api/conformance"
-	"sigs.k8s.io/gateway-api/conformance/tests"
 )
-
-var skippedTests = []string{
-	// A RequestRedirect filter that sets neither scheme nor port has to keep the
-	// listener's port in the Location header. The translator leaves it out, which
-	// fails the one case here that does so on a listener other than 80 or 443.
-	tests.HTTPRouteRedirectPortAndScheme.ShortName,
-}
 
 func TestGatewayAPIConformance(t *testing.T) {
 	opts := conformance.DefaultOptions(t)
 	opts.Debug = true
 	opts.CleanupBaseResources = true
 	opts.GatewayClassName = gatewayClassName
-	opts.SkipTests = append(opts.SkipTests, skippedTests...)
 	// Implementation is left to the flags DefaultOptions already applied.
 	// Assigning it here would override them and pin the report to a stale version.
 

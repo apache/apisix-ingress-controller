@@ -58,7 +58,7 @@ func (t *Translator) fillPluginsFromHTTPRouteFilters(
 		case gatewayv1.HTTPRouteFilterRequestHeaderModifier:
 			t.fillPluginFromHTTPRequestHeaderFilter(plugins, filter.RequestHeaderModifier)
 		case gatewayv1.HTTPRouteFilterRequestRedirect:
-			t.fillPluginFromHTTPRequestRedirectFilter(plugins, filter.RequestRedirect)
+			t.fillPluginFromHTTPRequestRedirectFilter(plugins, filter.RequestRedirect, tctx.Listeners)
 		case gatewayv1.HTTPRouteFilterRequestMirror:
 			t.fillPluginFromHTTPRequestMirrorFilter(plugins, namespace, filter.RequestMirror, apiv2.SchemeHTTP)
 		case gatewayv1.HTTPRouteFilterURLRewrite:
@@ -306,7 +306,7 @@ func (t *Translator) fillPluginFromHTTPRequestMirrorFilter(plugins adctypes.Plug
 	plugin.Host = host
 }
 
-func (t *Translator) fillPluginFromHTTPRequestRedirectFilter(plugins adctypes.Plugins, reqRedirect *gatewayv1.HTTPRequestRedirectFilter) {
+func (t *Translator) fillPluginFromHTTPRequestRedirectFilter(plugins adctypes.Plugins, reqRedirect *gatewayv1.HTTPRequestRedirectFilter, listeners []gatewayv1.Listener) {
 	pluginName := adctypes.PluginRedirect
 	obj := plugins[pluginName]
 
@@ -334,8 +334,13 @@ func (t *Translator) fillPluginFromHTTPRequestRedirectFilter(plugins adctypes.Pl
 		scheme = *reqRedirect.Scheme
 	}
 
-	if reqRedirect.Port != nil {
-		uri = fmt.Sprintf("%s://%s:%d$request_uri", scheme, hostname, int(*reqRedirect.Port))
+	port := ptr.Deref(reqRedirect.Port, 0)
+	if port == 0 && reqRedirect.Scheme == nil {
+		port = listenerRedirectPort(listeners)
+	}
+
+	if port != 0 {
+		uri = fmt.Sprintf("%s://%s:%d$request_uri", scheme, hostname, port)
 	} else {
 		uri = fmt.Sprintf("%s://%s$request_uri", scheme, hostname)
 	}

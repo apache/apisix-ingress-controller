@@ -114,6 +114,31 @@ func listenerScheme(listeners []gatewayv1.Listener) string {
 	return scheme
 }
 
+// listenerRedirectPort returns the port a redirect has to carry when its filter
+// sets neither scheme nor port, or 0 when the port has to be left out: there are
+// no listeners, they all use the well-known port of their protocol, or they
+// disagree.
+//
+// One APISIX route serves every listener it attached to, so when their ports
+// differ no single port is right for all of them. $server_port does not help
+// either: it is the port APISIX accepted the connection on (node_listen), which
+// need not equal the port the Gateway declares.
+func listenerRedirectPort(listeners []gatewayv1.Listener) int32 {
+	var port int32
+	for i, listener := range listeners {
+		current := listener.Port
+		if (listener.Protocol == gatewayv1.HTTPProtocolType && current == 80) ||
+			(listener.Protocol == gatewayv1.HTTPSProtocolType && current == 443) {
+			current = 0
+		}
+		if i > 0 && current != port {
+			return 0
+		}
+		port = current
+	}
+	return port
+}
+
 // pinRoutesToListenerScheme pins the routes of one rule to the scheme their
 // listeners accept, when the listeners agree on one.
 func (t *Translator) pinRoutesToListenerScheme(listeners []gatewayv1.Listener, routes []*adctypes.Route) {
